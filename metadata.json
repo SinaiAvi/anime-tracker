@@ -1,0 +1,6 @@
+{
+  "name": "Anime Tracker",
+  "description": "Discover trending anime, build your watch list, organize seasons automatically, and find custom AniPlus watch links.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
