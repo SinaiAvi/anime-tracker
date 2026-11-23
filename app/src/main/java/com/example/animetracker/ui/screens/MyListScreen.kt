@@ -29,7 +29,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.animetracker.domain.model.Anime
+import com.example.animetracker.ui.components.AccountCard
 import com.example.animetracker.ui.components.SearchBar
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.OutlinedButton
 import com.example.animetracker.ui.components.SeasonGroupCard
 import com.example.animetracker.viewmodel.AnimeViewModel
 
@@ -43,8 +47,12 @@ import com.example.animetracker.domain.model.WatchStatus
 fun MyListScreen(
     viewModel: AnimeViewModel,
     onSeasonClick: (Anime) -> Unit,
+    onAddWatchedShows: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val account by viewModel.account.collectAsState()
+    val syncState by viewModel.syncState.collectAsState()
+    val lastSyncAt by viewModel.lastSyncAt.collectAsState()
     val groupedList by viewModel.savedGroupedAnime.collectAsState()
     val myListQuery by viewModel.myListSearchQuery.collectAsState()
     val selectedStatus by viewModel.myListStatusFilter.collectAsState()
@@ -68,6 +76,27 @@ fun MyListScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        AccountCard(
+            account = account,
+            syncState = syncState,
+            lastSyncAt = lastSyncAt,
+            signInUrl = viewModel.signInUrl(),
+            onSyncNow = { viewModel.syncNow() },
+            onSignOut = { viewModel.signOut() }
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onAddWatchedShows,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("add_watched_shows_button")
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Add shows you've already watched")
+        }
         Spacer(modifier = Modifier.height(12.dp))
 
         SearchBar(
@@ -168,6 +197,8 @@ fun MyListScreen(
                         onToggleExpand = { viewModel.toggleGroupExpanded(group.groupId) },
                         onSeasonClick = onSeasonClick,
                         onIncrementClick = { anime -> viewModel.incrementEpisode(anime) },
+                        onMarkWatched = { items -> viewModel.markSeasonsWatched(items) },
+                        onAddPlanned = { item -> viewModel.addToPlanned(item) },
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
                 }

@@ -1,11 +1,18 @@
 package com.example.animetracker.data.repository
 
+import androidx.room.withTransaction
 import com.example.animetracker.data.database.AnimeDao
+import com.example.animetracker.data.database.AnimeDatabase
+import com.example.animetracker.data.database.FranchiseNodeEntity
+import com.example.animetracker.data.franchise.FranchiseNode
+import com.example.animetracker.data.franchise.FranchiseResolver
+import kotlinx.coroutines.sync.withLock
 import com.example.animetracker.data.database.AnimeEntity
 import com.example.animetracker.data.network.AniListApi
 import com.example.animetracker.data.network.AniListMedia
 import com.example.animetracker.data.network.AniListQueries
 import com.example.animetracker.data.network.AniListRequest
+import com.example.animetracker.data.watch.AniPlusWatchProvider
 import com.example.animetracker.domain.model.Anime
 import com.example.animetracker.domain.model.WatchStatus
 import kotlinx.coroutines.flow.Flow
@@ -14,8 +21,12 @@ import java.util.Locale
 
 class AnimeRepositoryImpl(
     private val api: AniListApi,
-    private val dao: AnimeDao
+    private val db: AnimeDatabase
 ) : AnimeRepository {
+
+    private val dao: AnimeDao = db.animeDao()
+    private val franchiseDao = db.franchiseDao()
+    private val franchiseMutex = kotlinx.coroutines.sync.Mutex()
 
     // In-memory caches to survive screen switches and reduce AniList API calls
     private val rawDetailsCache = java.util.concurrent.ConcurrentHashMap<Int, Anime>()
@@ -275,66 +286,150 @@ class AnimeRepositoryImpl(
         return dao.getAnimeByAniListId(aniListId)?.toDomain()
     }
 
-    override suspend fun saveAnime(anime: Anime) {
-        dao.insertAnime(AnimeEntity.fromDomain(anime))
+    override var onUserStateChanged: (() -> Unit)? = null
+
+    override fun franchiseNodesFlow() = franchiseDao.allFlow().map { list -> list.map { it.toNode() } }
+
+    override suspend fun refreshFranchises(listIds: Collection<Int>) = franchiseMutex.withLock {
+        if (listIds.isEmpty()) return@withLock
+        val cache = franchiseDao.all().associate { it.id to it.toNode() }.toMutableMap()
+        val fetched = FranchiseResolver.crawl(listIds, cache, System.currentTimeMillis()) { ids -> fetchNodes(ids) }
+        if (fetched.isNotEmpty()) franchiseDao.insertAll(fetched.map { FranchiseNodeEntity.from(it) })
     }
 
-    override suspend fun deleteAnime(aniListId: Int) {
-        dao.deleteAnimeByAniListId(aniListId)
-    }
-
-    override suspend fun updateWatchedEpisodes(aniListId: Int, watchedCount: Int) {
-        val existing = dao.getAnimeByAniListId(aniListId)
-        if (existing != null) {
-            val maxEpisodes = existing.episodes ?: Int.MAX_VALUE
-            val validCount = watchedCount.coerceIn(0, maxEpisodes)
-            
-            val updated = existing.copy(watchedEpisodes = validCount)
-            dao.insertAnime(updated)
-            
-            // Delete if not actively saved and progress falls to zero
-            evaluateProgressPreservation(aniListId)
+    /** One AniList request per 50 ids. */
+    private suspend fun fetchNodes(ids: List<Int>): List<FranchiseNode> {
+        val now = System.currentTimeMillis()
+        return ids.chunked(50).flatMap { chunk ->
+            val res = api.searchAnime(AniListRequest(AniListQueries.FRANCHISE_QUERY, mapOf("ids" to chunk)))
+            if (!res.isSuccessful) throw Exception("AniList error ${res.code()}")
+            res.body()?.data?.Page?.media.orEmpty().map { m ->
+                FranchiseNode(
+                    id = m.id, format = m.format, status = m.status, episodes = m.episodes,
+                    titleRomaji = m.title?.romaji, titleEnglish = m.title?.english,
+                    startYear = m.startDate?.year, startMonth = m.startDate?.month, startDay = m.startDate?.day,
+                    relations = m.relations?.edges.orEmpty().mapNotNull { e ->
+                        val n = e.node ?: return@mapNotNull null
+                        val type = e.relationType ?: return@mapNotNull null
+                        if (n.type != null && n.type != "ANIME") null else FranchiseNode.Relation(type, n.id, n.format)
+                    },
+                    fetchedAt = now
+                )
+            }
         }
     }
 
-    override suspend fun updateWatchStatus(aniListId: Int, status: WatchStatus?) {
-        val existing = dao.getAnimeByAniListId(aniListId)
-        if (existing != null) {
-            val updated = existing.copy(watchStatus = status?.name)
-            dao.insertAnime(updated)
-            
-            // Delete if user sets status null and watched count is 0
-            evaluateProgressPreservation(aniListId)
+    override suspend fun updateGroup(aniListId: Int, groupId: String?, groupTitle: String?) {
+        dao.updateGroup(aniListId, groupId, groupTitle)
+    }
+
+    override suspend fun stepEpisode(anime: Anime, delta: Int): Anime? {
+        val result = db.withTransaction {
+            val current = mergeWithLocal(anime)
+            val target = current.watchedEpisodes + delta
+            val max = current.episodes ?: Int.MAX_VALUE
+            if (target < 0 || target > max) return@withTransaction Skipped
+
+            var status = current.watchStatus
+            if (delta > 0) {
+                if (status == null || status == WatchStatus.PLANNED || status == WatchStatus.PAUSED) {
+                    status = WatchStatus.WATCHING
+                }
+                if (current.episodes != null && target >= current.episodes) status = WatchStatus.COMPLETED
+            } else if (status == WatchStatus.COMPLETED && current.episodes != null && target < current.episodes) {
+                status = WatchStatus.WATCHING
+            }
+
+            val updated = current.copy(
+                watchedEpisodes = target,
+                watchStatus = status,
+                episodeUrl = shiftEpisodeUrl(current, current.watchedEpisodes, target)
+            )
+            Written(writeUserState(current, updated, prune = true))
+        }
+        return when (result) {
+            is Written -> { onUserStateChanged?.invoke(); result.anime }
+            Skipped -> null
         }
     }
 
-    override suspend fun updateWatchUrl(aniListId: Int, url: String?, confidence: Double?) {
-        val existing = dao.getAnimeByAniListId(aniListId)
-        if (existing != null) {
-            val updated = existing.copy(watchUrl = url, watchLinkConfidence = confidence)
-            dao.insertAnime(updated)
+    override suspend fun updateUserState(
+        anime: Anime,
+        prune: Boolean,
+        transform: (Anime) -> Anime
+    ): Anime? {
+        var changed = false
+        val result = db.withTransaction {
+            val current = mergeWithLocal(anime)
+            val updated = transform(current)
+            changed = isListChange(current, updated)
+            writeUserState(current, updated, prune)
         }
+        if (changed) onUserStateChanged?.invoke()
+        return result
     }
 
-    override suspend fun updateEpisodeUrl(aniListId: Int, url: String?) {
-        val existing = dao.getAnimeByAniListId(aniListId)
-        if (existing != null) {
-            val updated = existing.copy(episodeUrl = url)
-            dao.insertAnime(updated)
+    private sealed interface StepResult
+    private object Skipped : StepResult
+    private class Written(val anime: Anime?) : StepResult
+
+    private fun isListChange(before: Anime, after: Anime): Boolean =
+        before.watchStatus != after.watchStatus || before.watchedEpisodes != after.watchedEpisodes
+
+    /**
+     * Must run inside a transaction. Returns null when the entry was removed from the list.
+     * Status/progress changes are flagged for AniList upload. A removed entry that is already on
+     * AniList is kept as an empty "tombstone" row (hidden from My List) until the sync deletes it
+     * there too.
+     */
+    private suspend fun writeUserState(before: Anime, after: Anime, prune: Boolean): Anime? {
+        val existing = dao.getAnimeByAniListId(after.aniListId)
+        val listChanged = isListChange(before, after)
+        val pending = listChanged || (existing?.pendingSync ?: false)
+        val stamp = if (listChanged) System.currentTimeMillis() else (existing?.localUpdatedAt ?: 0L)
+
+        if (prune && !after.isTracked) {
+            val remoteId = existing?.remoteEntryId
+            if (remoteId == null) {
+                dao.deleteAnimeByAniListId(after.aniListId)
+                return null
+            }
+            dao.insertAnime(
+                AnimeEntity.fromDomain(after.copy(remoteEntryId = remoteId))
+                    .copy(pendingSync = true, localUpdatedAt = stamp)
+            )
+            return null
         }
+
+        dao.insertAnime(
+            AnimeEntity.fromDomain(after.copy(remoteEntryId = existing?.remoteEntryId ?: after.remoteEntryId))
+                .copy(pendingSync = pending, localUpdatedAt = stamp)
+        )
+        return after
     }
 
-    private suspend fun evaluateProgressPreservation(aniListId: Int) {
-        val current = dao.getAnimeByAniListId(aniListId) ?: return
-        
-        // "Anime appears here in My List only if: user selected a status OR watchedEpisodes > 0"
-        val statusSelected = !current.watchStatus.isNullOrEmpty()
-        val watchedCountGreaterZero = current.watchedEpisodes > 0
-        
-        if (!statusSelected && !watchedCountGreaterZero) {
-            // No longer matches active-save rules, remove from Database entirely
-            dao.deleteAnimeByAniListId(aniListId)
-        }
+    /**
+     * Keeps the "continue watching" link in step with the progress counter.
+     * Prefers a verified per-show mapping; otherwise shifts an aniplus /episode/<id> link by the
+     * episode difference (aniplus usually numbers a season's episodes consecutively).
+     * The link always points at an episode >= 1, so going back to 0 watched never lands on the
+     * previous show's last episode.
+     */
+    private fun shiftEpisodeUrl(anime: Anime, fromEpisode: Int, toEpisode: Int): String? {
+        val targetEp = toEpisode.coerceAtLeast(1)
+        AniPlusWatchProvider.getAutoEpisodeLink(anime, targetEp)?.let { return it }
+
+        val currentUrl = anime.episodeUrl ?: return null
+        val match = EPISODE_URL_REGEX.find(currentUrl) ?: return currentUrl
+        val currentId = match.groupValues[2].toIntOrNull() ?: return currentUrl
+        val fromEp = fromEpisode.coerceAtLeast(1)
+        val targetId = currentId + (targetEp - fromEp)
+        if (targetId <= 0) return currentUrl
+        return "${match.groupValues[1]}$targetId"
+    }
+
+    private companion object {
+        val EPISODE_URL_REGEX = Regex("""^(https?://(?:www\.)?aniplus\.co/episode/)(\d+)""")
     }
 
     private suspend fun mergeWithLocal(anime: Anime): Anime {
@@ -350,14 +445,16 @@ class AnimeRepositoryImpl(
                 episodeUrl = local.episodeUrl,
                 groupId = local.groupId ?: anime.groupId,
                 customGroupId = local.customGroupId,
-                groupTitle = local.groupTitle ?: anime.groupTitle
+                groupTitle = local.groupTitle ?: anime.groupTitle,
+                remoteEntryId = local.remoteEntryId
             )
         } else {
             anime
         }
     }
 
-    private fun mapMediaToAnime(media: AniListMedia, relationType: String? = null): Anime {
+    /** Maps AniList media to a domain Anime with no user state (also used by the sync). */
+    fun mapMediaToAnime(media: AniListMedia, relationType: String? = null): Anime {
         val altTitles = media.synonyms ?: emptyList()
         val rawTitle = media.title?.english ?: media.title?.romaji ?: "Unknown"
         

@@ -1,5 +1,11 @@
 package com.example.animetracker.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.example.animetracker.ui.components.ProgressDialog
+
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -156,11 +162,23 @@ fun AnimeDetailsScreen(
                     Spacer(modifier = Modifier.height(20.dp))
 
                     // Episode Progress Control Panel
+                    var showProgressDialog by remember { mutableStateOf(false) }
                     ProgressControlPanel(
                         anime = currentAnime,
                         onIncrement = { viewModel.incrementEpisode(currentAnime) },
-                        onDecrement = { viewModel.decrementEpisode(currentAnime) }
+                        onDecrement = { viewModel.decrementEpisode(currentAnime) },
+                        onSetProgress = { showProgressDialog = true }
                     )
+                    if (showProgressDialog) {
+                        ProgressDialog(
+                            anime = currentAnime,
+                            onDismiss = { showProgressDialog = false },
+                            onConfirm = { watched, status ->
+                                viewModel.setProgress(currentAnime, watched, status)
+                                showProgressDialog = false
+                            }
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(20.dp))
 
@@ -421,7 +439,8 @@ fun MetadataGrid(anime: Anime) {
 fun ProgressControlPanel(
     anime: Anime,
     onIncrement: () -> Unit,
-    onDecrement: () -> Unit
+    onDecrement: () -> Unit,
+    onSetProgress: () -> Unit = {}
 ) {
     Card(
         shape = RoundedCornerShape(12.dp),
@@ -439,9 +458,10 @@ fun ProgressControlPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            // Tap the numbers to type "watched up to episode N"
+            Column(modifier = Modifier.clickable(onClick = onSetProgress)) {
                 Text(
-                    text = "Your Progress",
+                    text = "Your Progress (tap to set)",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

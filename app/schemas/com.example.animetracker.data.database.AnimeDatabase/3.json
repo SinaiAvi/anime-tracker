@@ -1,0 +1,158 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 3,
+    "identityHash": "d4bd039a9c45c8df235d08212665f98e",
+    "entities": [
+      {
+        "tableName": "saved_anime",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`aniListId` INTEGER NOT NULL, `titleRomaji` TEXT NOT NULL, `titleEnglish` TEXT, `alternativeTitles` TEXT NOT NULL, `description` TEXT, `coverImageUrl` TEXT, `bannerImageUrl` TEXT, `episodes` INTEGER, `watchedEpisodes` INTEGER NOT NULL, `watchStatus` TEXT, `seasonYear` INTEGER, `season` TEXT, `averageScore` INTEGER, `relationType` TEXT, `groupId` TEXT, `customGroupId` TEXT, `groupTitle` TEXT, `seasonIndex` INTEGER, `watchUrl` TEXT, `watchLinkConfidence` REAL, `episodeUrl` TEXT, `format` TEXT, `remoteEntryId` INTEGER, `pendingSync` INTEGER NOT NULL DEFAULT 0, `localUpdatedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`aniListId`))",
+        "fields": [
+          {
+            "fieldPath": "aniListId",
+            "columnName": "aniListId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "titleRomaji",
+            "columnName": "titleRomaji",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "titleEnglish",
+            "columnName": "titleEnglish",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "alternativeTitles",
+            "columnName": "alternativeTitles",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "description",
+            "columnName": "description",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "coverImageUrl",
+            "columnName": "coverImageUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "bannerImageUrl",
+            "columnName": "bannerImageUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "episodes",
+            "columnName": "episodes",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "watchedEpisodes",
+            "columnName": "watchedEpisodes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "watchStatus",
+            "columnName": "watchStatus",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "seasonYear",
+            "columnName": "seasonYear",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "season",
+            "columnName": "season",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "averageScore",
+            "columnName": "averageScore",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "relationType",
+            "columnName": "relationType",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "groupId",
+            "columnName": "groupId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "customGroupId",
+            "columnName": "customGroupId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "groupTitle",
+            "columnName": "groupTitle",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "seasonIndex",
+            "columnName": "seasonIndex",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "watchUrl",
+            "columnName": "watchUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "watchLinkConfidence",
+            "columnName": "watchLinkConfidence",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "episodeUrl",
+            "columnName": "episodeUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "format",
+            "columnName": "format",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "remoteEntryId",
+            "columnName": "remoteEntryId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "pendingSync",
+            "columnName": "pendingSync",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "localUpdatedAt",
+            "columnName": "localUpdatedAt",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "aniListId"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd4bd039a9c45c8df235d08212665f98e')"
+    ]
+  }
+}

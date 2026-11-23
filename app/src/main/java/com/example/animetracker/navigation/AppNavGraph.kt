@@ -8,6 +8,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.example.animetracker.ui.screens.AnimeDetailsScreen
+import com.example.animetracker.ui.screens.HistoryScreen
 import com.example.animetracker.ui.screens.HomeScreen
 import com.example.animetracker.ui.screens.MyListScreen
 import com.example.animetracker.viewmodel.AnimeViewModel
@@ -37,6 +38,17 @@ fun AppNavGraph(
                 viewModel = viewModel,
                 onSeasonClick = { anime ->
                     navController.navigate(Routes.buildDetailsRoute(anime.aniListId))
+                },
+                onAddWatchedShows = { navController.navigate(Routes.HISTORY) }
+            )
+        }
+
+        composable(Routes.HISTORY) {
+            HistoryScreen(
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
+                onAnimeClick = { aniListId ->
+                    navController.navigate(Routes.buildDetailsRoute(aniListId))
                 }
             )
         }

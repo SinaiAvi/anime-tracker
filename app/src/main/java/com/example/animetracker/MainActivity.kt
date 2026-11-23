@@ -1,6 +1,8 @@
 package com.example.animetracker
 
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,8 +22,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
@@ -44,11 +49,22 @@ class MainActivity : ComponentActivity() {
         // Setup high-contrast full-bleed display elements
         enableEdgeToEdge()
 
+        // Opened by the AniList sign-in redirect (cold start)
+        if (savedInstanceState == null) viewModel.handleAuthRedirect(intent?.data)
+
         setContent {
             MyApplicationTheme {
                 // Force Left-to-Right orientation even if Android system locale is right-to-left
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     val navController = rememberNavController()
+                    val context = LocalContext.current
+                    val userMessage by viewModel.userMessage.collectAsState()
+                    LaunchedEffect(userMessage) {
+                        userMessage?.let {
+                            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                            viewModel.consumeUserMessage()
+                        }
+                    }
 
                     Scaffold(
                         bottomBar = {
@@ -121,5 +137,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Returning from the AniList sign-in page while the app is running
+        viewModel.handleAuthRedirect(intent.data)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onAppResumed()
     }
 }

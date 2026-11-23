@@ -25,18 +25,28 @@ data class AniListCoverImage(
 )
 
 @JsonClass(generateAdapter = true)
+data class AniListFuzzyDate(
+    val year: Int? = null,
+    val month: Int? = null,
+    val day: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class AniListMedia(
     val id: Int,
-    val title: AniListTitle?,
-    val synonyms: List<String>?,
-    val description: String?,
-    val coverImage: AniListCoverImage?,
-    val bannerImage: String?,
-    val episodes: Int?,
+    val type: String? = null,
+    val status: String? = null,
+    val startDate: AniListFuzzyDate? = null,
+    val title: AniListTitle? = null,
+    val synonyms: List<String>? = null,
+    val description: String? = null,
+    val coverImage: AniListCoverImage? = null,
+    val bannerImage: String? = null,
+    val episodes: Int? = null,
     val format: String? = null,
-    val seasonYear: Int?,
-    val season: String?,
-    val averageScore: Int?,
+    val seasonYear: Int? = null,
+    val season: String? = null,
+    val averageScore: Int? = null,
     val relations: AniListRelations? = null
 )
 
@@ -70,4 +80,64 @@ data class MediaSingleWrapper(
 data class AniListResponse<T>(
     val data: T? = null,
     val errors: List<AniListError>? = null
+)
+
+// ---------------- AniList account & list sync ----------------
+
+@JsonClass(generateAdapter = true)
+data class AniListAvatar(
+    val medium: String?
+)
+
+@JsonClass(generateAdapter = true)
+data class AniListUser(
+    val id: Int,
+    val name: String,
+    val avatar: AniListAvatar? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ViewerWrapper(
+    val Viewer: AniListUser?
+)
+
+@JsonClass(generateAdapter = true)
+data class AniListListEntry(
+    val id: Int,
+    val mediaId: Int,
+    val status: String?,
+    val progress: Int?,
+    val updatedAt: Long? = null,
+    val media: AniListMedia? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AniListListGroup(
+    val entries: List<AniListListEntry>?
+)
+
+@JsonClass(generateAdapter = true)
+data class AniListListCollection(
+    val lists: List<AniListListGroup>?,
+    val hasNextChunk: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ListCollectionWrapper(
+    val MediaListCollection: AniListListCollection?
+)
+
+@JsonClass(generateAdapter = true)
+data class SaveEntryWrapper(
+    val SaveMediaListEntry: AniListListEntry?
+)
+
+@JsonClass(generateAdapter = true)
+data class AniListDeleted(
+    val deleted: Boolean?
+)
+
+@JsonClass(generateAdapter = true)
+data class DeleteEntryWrapper(
+    val DeleteMediaListEntry: AniListDeleted?
 )

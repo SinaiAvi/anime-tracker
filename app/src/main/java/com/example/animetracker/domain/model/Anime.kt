@@ -23,13 +23,19 @@ data class Anime(
     val watchUrl: String? = null,
     val watchLinkConfidence: Double? = null,
     val episodeUrl: String? = null,
-    val format: String? = null
+    val format: String? = null,
+    /** AniList list-entry id when synced (null = not on the user's AniList list). */
+    val remoteEntryId: Int? = null
 ) {
     val displayTitle: String
         get() = titleEnglish ?: titleRomaji
 
     val progressText: String
         get() = "$watchedEpisodes / ${episodes ?: "?"}"
+
+    /** On the user's list: has a status or at least one watched episode. */
+    val isTracked: Boolean
+        get() = watchStatus != null || watchedEpisodes > 0
 
     val isCompleted: Boolean
         get() = episodes != null && watchedEpisodes >= episodes

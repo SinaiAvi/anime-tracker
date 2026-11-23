@@ -3,10 +3,16 @@ package com.example.animetracker.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.animetracker.data.database.AnimeDatabase
-import com.example.animetracker.data.network.AniListApi
+import android.net.Uri
+import com.example.BuildConfig
+import com.example.animetracker.AnimeTrackerApp
+import com.example.animetracker.data.franchise.FranchiseItem
+import com.example.animetracker.data.franchise.FranchiseNode
+import com.example.animetracker.data.franchise.FranchiseResolver
 import com.example.animetracker.data.repository.AnimeRepository
-import com.example.animetracker.data.repository.AnimeRepositoryImpl
+import com.example.animetracker.data.sync.AniListAccount
+import com.example.animetracker.data.sync.AuthStore
+import com.example.animetracker.data.sync.SyncState
 import com.example.animetracker.data.watch.AniPlusWatchProvider
 import com.example.animetracker.data.watch.WatchSearchResult
 import com.example.animetracker.domain.model.Anime
@@ -17,9 +23,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -28,8 +36,149 @@ import kotlinx.coroutines.launch
 
 class AnimeViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository: AnimeRepository
+    private val container = (application as AnimeTrackerApp).container
+    private val repository: AnimeRepository = container.repository
+    private val syncManager = container.syncManager
+    private val authStore = container.authStore
     private val watchProvider = AniPlusWatchProvider()
+
+    // ---------------- AniList account & sync ----------------
+
+    val account: StateFlow<AniListAccount?> = authStore.account
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val lastSyncAt: StateFlow<Long> = authStore.lastSyncAt
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+
+    val syncState: StateFlow<SyncState> = syncManager.state
+
+    /** One-off messages for a toast/snackbar (sign-in result etc.). */
+    private val _userMessage = MutableStateFlow<String?>(null)
+    val userMessage: StateFlow<String?> = _userMessage.asStateFlow()
+
+    fun consumeUserMessage() {
+        _userMessage.value = null
+    }
+
+    /** AniList sign-in page, or null when no AniList client id is configured in .env. */
+    fun signInUrl(): String? {
+        val clientId = BuildConfig.ANILIST_CLIENT_ID.trim()
+        if (clientId.isEmpty() || clientId == "0" || clientId.any { !it.isDigit() }) return null
+        return AuthStore.authorizeUrl(clientId)
+    }
+
+    /** Handles animetracker://anilist-auth#access_token=... ; returns true if it was a sign-in redirect. */
+    fun handleAuthRedirect(uri: Uri?): Boolean {
+        val token = AuthStore.tokenFromRedirect(uri) ?: return false
+        viewModelScope.launch {
+            syncManager.signIn(token)
+                .onSuccess { _userMessage.value = "Signed in as ${it.name}. Your list is syncing." }
+                .onFailure { _userMessage.value = "Sign-in failed: ${it.message ?: "unknown error"}" }
+        }
+        return true
+    }
+
+    fun syncNow() {
+        syncManager.syncInBackground()
+    }
+
+    /** Called when the app comes to the foreground: picks up changes made on other devices. */
+    fun onAppResumed() {
+        if (account.value != null && System.currentTimeMillis() - lastSyncAt.value > 2 * 60_000) {
+            syncManager.syncInBackground()
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            syncManager.signOut()
+            _userMessage.value = "Signed out. Your list stays on this phone."
+        }
+    }
+
+    // ---------------- Quick "shows I already watched" entry ----------------
+
+    private val _historyQuery = MutableStateFlow("")
+    val historyQuery: StateFlow<String> = _historyQuery.asStateFlow()
+
+    private val _historyResults = MutableStateFlow<List<Anime>>(emptyList())
+    val historyResults: StateFlow<List<Anime>> = _historyResults.asStateFlow()
+
+    private val _isHistoryLoading = MutableStateFlow(false)
+    val isHistoryLoading: StateFlow<Boolean> = _isHistoryLoading.asStateFlow()
+
+    private val _historyError = MutableStateFlow<String?>(null)
+    val historyError: StateFlow<String?> = _historyError.asStateFlow()
+
+    fun setHistoryQuery(query: String) {
+        _historyQuery.value = query
+    }
+
+    @OptIn(FlowPreview::class)
+    private fun observeHistoryQuery() {
+        viewModelScope.launch {
+            _historyQuery
+                .debounce(350)
+                .distinctUntilChanged()
+                .collectLatest { query ->
+                    _historyError.value = null
+                    if (query.isBlank()) {
+                        _historyResults.value = emptyList()
+                        return@collectLatest
+                    }
+                    _isHistoryLoading.value = true
+                    try {
+                        _historyResults.value = repository.searchAniList(query)
+                    } catch (e: Exception) {
+                        _historyError.value = e.message ?: "Search failed"
+                    } finally {
+                        _isHistoryLoading.value = false
+                    }
+                }
+        }
+    }
+
+    /**
+     * Sets progress directly ("I watched up to episode N"). Without an explicit [status]:
+     * all episodes -> Completed, some -> Watching (or keeps Paused/Dropped), none -> keeps the status.
+     */
+    fun setProgress(anime: Anime, watched: Int, status: WatchStatus? = null) {
+        viewModelScope.launch {
+            val updated = repository.updateUserState(anime, prune = true) { current ->
+                val total = current.episodes
+                val count = watched.coerceIn(0, total ?: Int.MAX_VALUE)
+                val newStatus = status ?: when {
+                    total != null && count >= total -> WatchStatus.COMPLETED
+                    count > 0 -> current.watchStatus
+                        ?.takeIf { it == WatchStatus.PAUSED || it == WatchStatus.DROPPED || it == WatchStatus.WATCHING }
+                        ?: WatchStatus.WATCHING
+                    else -> current.watchStatus
+                }
+                current.copy(watchedEpisodes = count, watchStatus = newStatus)
+            }
+            refreshSelected(anime.aniListId, updated)
+        }
+    }
+
+    /** Removes the anime from the list (and from AniList on the next sync). */
+    fun removeFromList(anime: Anime) {
+        viewModelScope.launch {
+            val updated = repository.updateUserState(anime, prune = true) {
+                it.copy(watchedEpisodes = 0, watchStatus = null)
+            }
+            refreshSelected(anime.aniListId, updated)
+        }
+    }
+
+    /** "I finished this": all episodes watched (when the count is known) and Completed. */
+    fun markCompleted(anime: Anime) {
+        val total = anime.episodes
+        if (total != null) {
+            setProgress(anime, total, WatchStatus.COMPLETED)
+        } else {
+            updateStatus(anime, WatchStatus.COMPLETED)
+        }
+    }
 
     // Screen states
     private val _trendingAnime = MutableStateFlow<List<Anime>>(emptyList())
@@ -80,17 +229,31 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     val potentialWatchLink: StateFlow<WatchSearchResult?> = _potentialWatchLink.asStateFlow()
 
     init {
-        val database = AnimeDatabase.getDatabase(application)
-        val api = AniListApi.create()
-        repository = AnimeRepositoryImpl(api, database.animeDao())
-
         loadTrending()
         observeSearchQuery()
+        observeHistoryQuery()
+        // Pick up the list from AniList (and upload anything pending) when the app starts.
+        syncManager.syncInBackground()
+        observeFranchises()
+    }
+
+    /** Whenever the set of shows on the list changes, load AniList relation data for grouping. */
+    @OptIn(FlowPreview::class)
+    private fun observeFranchises() {
+        viewModelScope.launch {
+            repository.getSavedAnimeFlow()
+                .map { list -> list.filter { it.isTracked }.map { it.aniListId }.toSet() }
+                .distinctUntilChanged()
+                .debounce(1500)
+                .collectLatest { ids -> runCatching { repository.refreshFranchises(ids) } }
+        }
     }
 
     // My List grouped reactive State (filtered dynamic result with Status and Search Support)
     val savedGroupedAnime: StateFlow<List<SeasonGroup>> = combine(
-        repository.getSavedAnimeFlow().mapSavedToGrouped(),
+        combine(repository.getSavedAnimeFlow(), repository.franchiseNodesFlow()) { list, nodes ->
+            groupByFranchise(list, nodes)
+        },
         _myListSearchQuery,
         _myListStatusFilter
     ) { groups, query, statusFilter ->
@@ -211,9 +374,10 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
                     rawSisterList.addAll(apiRelations)
 
                     // Fetch current local details of sisters to keep accurate watched statuses
+                    // Read the saved list once. (stateIn(viewModelScope) started a new collector
+                    // on every details load that was never cancelled.)
                     val groupedSeasons = repository.getSavedAnimeFlow()
-                        .stateIn(viewModelScope)
-                        .value
+                        .first()
                         .filter { it.groupId == details.groupId && it.aniListId != details.aniListId }
                     rawSisterList.addAll(groupedSeasons)
 
@@ -227,7 +391,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
                     for (sister in sortedSisters) {
                         val local = repository.getLocalAnime(sister.aniListId)
                         if (local != null && (local.groupId != sister.groupId || local.groupTitle != sister.groupTitle)) {
-                            repository.saveAnime(local.copy(groupId = sister.groupId, groupTitle = sister.groupTitle))
+                            repository.updateGroup(sister.aniListId, sister.groupId, sister.groupTitle)
                         }
                     }
 
@@ -237,10 +401,11 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
                         if (bestMatch != null) {
                             if (bestMatch.confidence >= 0.85) {
                                 // Perfect match! Save automatically with no popups
-                                repository.updateWatchUrl(details.aniListId, bestMatch.url, bestMatch.confidence)
-                                // Reload to show watch url
-                                val reloaded = repository.getAnimeDetails(aniListId)
-                                _selectedAnime.value = reloaded
+                                // (updateWatchUrl silently did nothing for anime not saved yet)
+                                val updated = repository.updateUserState(details, prune = false) {
+                                    it.copy(watchUrl = bestMatch.url, watchLinkConfidence = bestMatch.confidence)
+                                }
+                                refreshSelected(details.aniListId, updated)
                             } else if (bestMatch.confidence >= 0.55) {
                                 // Possible match, let user confirm
                                 _potentialWatchLink.value = bestMatch
@@ -260,131 +425,80 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun incrementEpisode(anime: Anime) {
+    fun incrementEpisode(anime: Anime) = stepEpisode(anime, +1)
+
+    fun decrementEpisode(anime: Anime) = stepEpisode(anime, -1)
+
+    private fun stepEpisode(anime: Anime, delta: Int) {
         viewModelScope.launch {
-            val nextEpisode = anime.watchedEpisodes + 1
-            val maxEpisodes = anime.episodes ?: Int.MAX_VALUE
-            if (nextEpisode <= maxEpisodes) {
-                // If it is our first episode, automatically mark PLANNED if no status is chosen
-                var status = anime.watchStatus
-                if (status == null) {
-                    status = WatchStatus.WATCHING
-                } else if (status == WatchStatus.PLANNED) {
-                    status = WatchStatus.WATCHING
-                }
-                
-                if (nextEpisode == anime.episodes) {
-                    status = WatchStatus.COMPLETED
-                }
-                
-                val updatedEpisodeUrl = calculateNextEpisodeUrl(anime.episodeUrl, anime.watchedEpisodes, nextEpisode)
-
-                // Make sure we save it first if it wasn't saved yet
-                repository.saveAnime(anime.copy(watchedEpisodes = nextEpisode, watchStatus = status, episodeUrl = updatedEpisodeUrl))
-                repository.updateWatchedEpisodes(anime.aniListId, nextEpisode)
-                repository.updateWatchStatus(anime.aniListId, status)
-                if (updatedEpisodeUrl != null) {
-                    repository.updateEpisodeUrl(anime.aniListId, updatedEpisodeUrl)
-                }
-
-                // Refresh Details view model
-                _selectedAnime.value = _selectedAnime.value?.copy(watchedEpisodes = nextEpisode, watchStatus = status, episodeUrl = updatedEpisodeUrl)
-
-                // Refresh the whole relations dataset to ensure sister seasons display correctly
-                val (reloaded, _) = repository.getAnimeWithRelations(anime.aniListId)
-                if (reloaded != null) {
-                    _selectedAnime.value = reloaded
-                }
-
-                // Automate bulk-adding related seasons and OVA/movies
-                autoSaveSistersIfTracked(anime, status)
-            }
-        }
-    }
-
-    fun decrementEpisode(anime: Anime) {
-        viewModelScope.launch {
-            val prevEpisode = anime.watchedEpisodes - 1
-            if (prevEpisode >= 0) {
-                var status = anime.watchStatus
-                
-                val updatedEpisodeUrl = calculateNextEpisodeUrl(anime.episodeUrl, anime.watchedEpisodes, prevEpisode)
-
-                repository.saveAnime(anime.copy(watchedEpisodes = prevEpisode, watchStatus = status, episodeUrl = updatedEpisodeUrl))
-                repository.updateWatchedEpisodes(anime.aniListId, prevEpisode)
-                if (updatedEpisodeUrl != null) {
-                    repository.updateEpisodeUrl(anime.aniListId, updatedEpisodeUrl)
-                }
-
-                // Refresh Details view model
-                _selectedAnime.value = _selectedAnime.value?.copy(watchedEpisodes = prevEpisode, watchStatus = status, episodeUrl = updatedEpisodeUrl)
-
-                val (reloaded, _) = repository.getAnimeWithRelations(anime.aniListId)
-                if (reloaded != null) {
-                    _selectedAnime.value = reloaded
-                }
+            val wasTracked = repository.getLocalAnime(anime.aniListId)?.watchStatus != null
+            // One transaction, based on the stored count: rapid taps can no longer overwrite each other.
+            val updated = repository.stepEpisode(anime, delta)
+            refreshSelected(anime.aniListId, updated)
+            if (delta > 0 && !wasTracked && updated?.watchStatus != null) {
+                autoSaveSisters(anime)
             }
         }
     }
 
     fun updateStatus(anime: Anime, status: WatchStatus?) {
         viewModelScope.launch {
-            repository.saveAnime(anime.copy(watchStatus = status))
-            repository.updateWatchStatus(anime.aniListId, status)
-            _selectedAnime.value = _selectedAnime.value?.copy(watchStatus = status)
-
-            // Automate bulk-adding related seasons and OVA/movies
-            autoSaveSistersIfTracked(anime, status)
+            val wasTracked = repository.getLocalAnime(anime.aniListId)?.watchStatus != null
+            val updated = repository.updateUserState(anime, prune = true) { it.copy(watchStatus = status) }
+            refreshSelected(anime.aniListId, updated)
+            if (!wasTracked && status != null) {
+                autoSaveSisters(anime)
+            }
         }
     }
 
-    private fun calculateNextEpisodeUrl(currentUrl: String?, currentEpNum: Int, targetEpNum: Int): String? {
-        if (currentUrl == null) return null
-        val regex = Regex("https://aniplus.co/episode/(\\d+)")
-        val match = regex.find(currentUrl)
-        if (match != null) {
-            val currentEpIdStr = match.groupValues[1]
-            val currentEpId = currentEpIdStr.toIntOrNull() ?: return currentUrl
-            
-            val epNum = if (currentEpNum > 0) currentEpNum else 1
-            val baseId = currentEpId - epNum + 1
-            
-            val targetEpId = baseId + targetEpNum - 1
-            return "https://aniplus.co/episode/$targetEpId"
-        }
-        return currentUrl
+    /**
+     * Pushes a saved change to every screen that shows this anime: the details screen (only when
+     * it is showing this anime) and the Discover lists, whose cards are otherwise snapshots.
+     */
+    private fun refreshSelected(aniListId: Int, updated: Anime?) {
+        fun patch(a: Anime): Anime = if (a.aniListId != aniListId) a else a.copy(
+            watchedEpisodes = updated?.watchedEpisodes ?: 0,
+            watchStatus = updated?.watchStatus,
+            watchUrl = updated?.watchUrl ?: a.watchUrl,
+            watchLinkConfidence = updated?.watchLinkConfidence ?: a.watchLinkConfidence,
+            episodeUrl = updated?.episodeUrl ?: a.episodeUrl
+        )
+        _selectedAnime.value?.let { _selectedAnime.value = patch(it) }
+        _trendingAnime.value = _trendingAnime.value.map(::patch)
+        _searchResults.value = _searchResults.value.map(::patch)
+        _historyResults.value = _historyResults.value.map(::patch)
     }
 
-    private fun autoSaveSistersIfTracked(anime: Anime, status: WatchStatus?) {
-        if (status != null) {
-            val sisters = _sisterSeasons.value
-            for (sister in sisters) {
-                if (sister.aniListId != anime.aniListId) {
-                    viewModelScope.launch {
-                        val local = repository.getLocalAnime(sister.aniListId)
-                        if (local == null || local.watchStatus == null) {
-                            // Save sister associated media as PLANNED
-                            val updatedSister = sister.copy(watchStatus = WatchStatus.PLANNED)
-                            repository.saveAnime(updatedSister)
-                            repository.updateWatchStatus(sister.aniListId, WatchStatus.PLANNED)
-                        }
-                    }
+    /**
+     * When a show is first added to the list, add its other main seasons as PLANNED.
+     * Movies, OVAs and specials are no longer added automatically, and this runs only on the first
+     * add, so a season the user removed is not brought back on every episode tap.
+     */
+    private suspend fun autoSaveSisters(anime: Anime) {
+        if (_selectedAnime.value?.aniListId != anime.aniListId) return  // sisters belong to the details screen
+        val mainSeasonFormats = setOf("TV", "TV_SHORT", "ONA")
+        for (sister in _sisterSeasons.value) {
+            if (sister.aniListId == anime.aniListId) continue
+            if (sister.format?.uppercase() !in mainSeasonFormats) continue
+            repository.updateUserState(sister, prune = false) { current ->
+                if (current.watchStatus == null && current.watchedEpisodes == 0) {
+                    current.copy(watchStatus = WatchStatus.PLANNED)
+                } else {
+                    current
                 }
             }
         }
     }
 
     fun confirmWatchUrl(url: String, confidence: Double) {
-        val current = _selectedAnime.value
-        if (current != null) {
-            viewModelScope.launch {
-                repository.saveAnime(current.copy(watchUrl = url, watchLinkConfidence = confidence))
-                repository.updateWatchUrl(current.aniListId, url, confidence)
-                _potentialWatchLink.value = null
-                // Reload
-                val reloaded = repository.getAnimeDetails(current.aniListId)
-                _selectedAnime.value = reloaded
+        val current = _selectedAnime.value ?: return
+        viewModelScope.launch {
+            val updated = repository.updateUserState(current, prune = false) {
+                it.copy(watchUrl = url, watchLinkConfidence = confidence)
             }
+            _potentialWatchLink.value = null
+            refreshSelected(current.aniListId, updated)
         }
     }
 
@@ -393,115 +507,66 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateCustomWatchUrls(watchUrl: String?, episodeUrl: String?) {
-        val current = _selectedAnime.value
-        if (current != null) {
-            viewModelScope.launch {
-                val updatedData = current.copy(watchUrl = watchUrl, episodeUrl = episodeUrl, watchLinkConfidence = 1.0)
-                repository.saveAnime(updatedData)
-                repository.updateWatchUrl(current.aniListId, watchUrl, 1.0)
-                repository.updateEpisodeUrl(current.aniListId, episodeUrl)
-                
-                // Reload
-                val (reloaded, _) = repository.getAnimeWithRelations(current.aniListId)
-                _selectedAnime.value = reloaded
+        val current = _selectedAnime.value ?: return
+        viewModelScope.launch {
+            val updated = repository.updateUserState(current, prune = false) {
+                it.copy(watchUrl = watchUrl, episodeUrl = episodeUrl, watchLinkConfidence = 1.0)
             }
+            refreshSelected(current.aniListId, updated)
         }
     }
 
-    private fun cleanGroupTitle(title: String): String {
-        return title.split(Regex("(?i)\\b(season|part|cour|vostfr|arc|capitel|chapter|2nd|3rd|4th|5th|6th|7th|8th|s\\d+|final)\\b|\\(|\\d+nd|\\d+rd|\\d+th|\\d+st"))
-            .first()
-            .trim()
-            .trimEnd { it == '-' || it == '_' || it == ':' || it == ' ' || it == ',' }
-    }
-
-    private fun areAnimeInSameFranchise(a: Anime, b: Anime): Boolean {
-        // 1. Same groupId
-        if (!a.groupId.isNullOrBlank() && !b.groupId.isNullOrBlank() && a.groupId == b.groupId) {
-            return true
-        }
-        
-        // 2. Clear title matches
-        val titleA = (a.titleEnglish ?: a.titleRomaji).lowercase()
-        val titleB = (b.titleEnglish ?: b.titleRomaji).lowercase()
-        
-        val cleanA = cleanGroupTitle(titleA).replace(Regex("[^a-z0-9\\s]"), "").trim()
-        val cleanB = cleanGroupTitle(titleB).replace(Regex("[^a-z0-9\\s]"), "").trim()
-        
-        if (cleanA == cleanB && cleanA.isNotEmpty()) {
-            return true
-        }
-        
-        // 3. Substring match for substantial names
-        if (cleanA.isNotEmpty() && cleanB.isNotEmpty()) {
-            if (cleanA.contains(cleanB) || cleanB.contains(cleanA)) {
-                // To avoid matching totally unrelated things like "Another" and "Another World", 
-                // let's ensure they have a shared word of length at least 4 chars.
-                val wordsA = cleanA.split(Regex("\\s+")).filter { it.length >= 4 }.toSet()
-                val wordsB = cleanB.split(Regex("\\s+")).filter { it.length >= 4 }.toSet()
-                val intersect = wordsA.intersect(wordsB)
-                if (intersect.isNotEmpty()) {
-                    val genericWords = setOf("game", "life", "world", "online", "another")
-                    val uniqueMatches = intersect.filter { it !in genericWords }
-                    if (uniqueMatches.isNotEmpty()) {
-                        return true
-                    }
-                }
+    /**
+     * Groups the tracked shows by franchise using AniList's relation graph (FranchiseResolver - same rules
+     * as the PC app). Shows whose relation data isn't loaded yet appear on their own until it arrives.
+     */
+    private fun groupByFranchise(list: List<Anime>, nodes: List<FranchiseNode>): List<SeasonGroup> {
+        val tracked = list.filter { it.isTracked }
+        val byId = tracked.associateBy { it.aniListId }
+        val cache = nodes.associateBy { it.id }.toMutableMap()
+        for (a in tracked) {
+            if (a.aniListId !in cache) {
+                cache[a.aniListId] = FranchiseNode(
+                    a.aniListId, a.format, null, a.episodes, a.titleRomaji, a.titleEnglish,
+                    a.seasonYear, null, null, emptyList(), 0
+                )
             }
         }
-        
-        return false
+        return FranchiseResolver.group(byId.keys, cache).map { g ->
+            val seasons = g.items.mapNotNull { byId[it.id] }
+            val last = g.items.filter { it.season != null }.lastOrNull()?.let { byId[it.id] }
+            val next = g.nextMissing.firstOrNull()
+            SeasonGroup(
+                groupId = "f_${g.id}",
+                groupTitle = g.title,
+                seasons = seasons,
+                labels = g.items.associate { it.id to it.label },
+                earlierMissing = g.earlierMissing,
+                nextMissing = g.nextMissing,
+                newSeason = last?.watchStatus == WatchStatus.COMPLETED &&
+                    next != null && next.status in setOf("RELEASING", "FINISHED")
+            )
+        }.sortedWith(compareByDescending<SeasonGroup> { it.newSeason }.thenBy { it.groupTitle.lowercase() })
     }
 
-    // Extension flow mapper to collect saved anime, group them offline and emit clean lists of SeasonGroup
-    private fun kotlinx.coroutines.flow.Flow<List<Anime>>.mapSavedToGrouped(): kotlinx.coroutines.flow.Flow<List<SeasonGroup>> {
-        return this.map { list ->
-            // Filter list to active saves (watchStatus selected OR watchedEpisodes > 0)
-            val savedList = list.filter { it.watchStatus != null || it.watchedEpisodes > 0 }
-            
-            val groups = mutableListOf<SeasonGroup>()
-            
-            for (anime in savedList) {
-                // Find an existing group that matches
-                val matchedGroup = groups.firstOrNull { g ->
-                    g.seasons.any { areAnimeInSameFranchise(anime, it) }
-                }
-                
-                if (matchedGroup != null) {
-                    val updatedSeasons = (matchedGroup.seasons + anime).distinctBy { it.aniListId }
-                    // Re-sort seasons of this group sequentially by year/seasonIndex
-                    val sortedSeasons = updatedSeasons.sortedWith(
-                        compareBy<Anime> { it.seasonYear ?: 3000 }.thenBy { it.seasonIndex ?: 0 }
-                    )
-                    
-                    // Choose the shortest clean group title or oldest season's group title to keep groupTitle clean and unified
-                    val firstSeason = sortedSeasons.first()
-                    val unifiedTitle = firstSeason.groupTitle ?: cleanGroupTitle(firstSeason.titleEnglish ?: firstSeason.titleRomaji)
-                    
-                    // Maintain a unified groupId (prioritize the first non-null/non-empty or the database root ID)
-                    val unifiedGroupId = sortedSeasons.find { !it.groupId.isNullOrBlank() }?.groupId ?: matchedGroup.groupId
-                    
-                    groups[groups.indexOf(matchedGroup)] = matchedGroup.copy(
-                        groupId = unifiedGroupId,
-                        groupTitle = unifiedTitle,
-                        seasons = sortedSeasons
-                    )
-                } else {
-                    val displayRaw = anime.titleEnglish ?: anime.titleRomaji
-                    val cleanGTitle = anime.groupTitle ?: cleanGroupTitle(displayRaw)
-                    val gId = anime.groupId ?: "group_${anime.aniListId}"
-                    
-                    groups.add(
-                        SeasonGroup(
-                            groupId = gId,
-                            groupTitle = cleanGTitle,
-                            seasons = listOf(anime)
-                        )
-                    )
-                }
-            }
-            
-            groups.sortedBy { it.groupTitle }
+    private fun FranchiseItem.toAnime() = Anime(
+        aniListId = id, titleRomaji = title, titleEnglish = title, episodes = episodes,
+        format = format, seasonYear = year
+    )
+
+    /** "Not on your list: Season 1, Season 2" -> mark them all watched in one tap. */
+    fun markSeasonsWatched(items: List<FranchiseItem>) {
+        for (item in items) {
+            val anime = item.toAnime()
+            if (item.episodes != null) setProgress(anime, item.episodes, WatchStatus.COMPLETED)
+            else updateStatus(anime, WatchStatus.COMPLETED)
         }
+        _userMessage.value = "Marked ${items.size} season(s) as watched"
+    }
+
+    /** Next / announced season -> add it to the list as Planned. */
+    fun addToPlanned(item: FranchiseItem) {
+        updateStatus(item.toAnime(), WatchStatus.PLANNED)
+        _userMessage.value = "Added ${item.label} to your list"
     }
 }

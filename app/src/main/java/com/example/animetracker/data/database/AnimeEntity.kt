@@ -1,5 +1,6 @@
 package com.example.animetracker.data.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.animetracker.domain.model.Anime
@@ -28,7 +29,14 @@ data class AnimeEntity(
     val watchUrl: String?,
     val watchLinkConfidence: Double?,
     val episodeUrl: String?,
-    val format: String?
+    val format: String?,
+    // --- AniList sync bookkeeping (schema v3) ---
+    /** AniList MediaList entry id once this row exists on the user's AniList list. */
+    val remoteEntryId: Int? = null,
+    /** True when status/progress changed locally and is not on AniList yet. */
+    @ColumnInfo(defaultValue = "0") val pendingSync: Boolean = false,
+    /** Time of the last local status/progress change (ms); guards against races with a running sync. */
+    @ColumnInfo(defaultValue = "0") val localUpdatedAt: Long = 0
 ) {
     fun toDomain(): Anime {
         val altList = if (alternativeTitles.isEmpty()) {
@@ -64,7 +72,8 @@ data class AnimeEntity(
             watchUrl = watchUrl,
             watchLinkConfidence = watchLinkConfidence,
             episodeUrl = episodeUrl,
-            format = format
+            format = format,
+            remoteEntryId = remoteEntryId
         )
     }
 
@@ -92,7 +101,8 @@ data class AnimeEntity(
                 watchUrl = anime.watchUrl,
                 watchLinkConfidence = anime.watchLinkConfidence,
                 episodeUrl = anime.episodeUrl,
-                format = anime.format
+                format = anime.format,
+                remoteEntryId = anime.remoteEntryId
             )
         }
     }

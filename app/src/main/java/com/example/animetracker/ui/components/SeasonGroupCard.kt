@@ -1,5 +1,7 @@
 package com.example.animetracker.ui.components
 
+import com.example.animetracker.data.franchise.FranchiseItem
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -44,6 +46,8 @@ fun SeasonGroupCard(
     onToggleExpand: () -> Unit,
     onSeasonClick: (Anime) -> Unit,
     onIncrementClick: ((Anime) -> Unit)? = null,
+    onMarkWatched: ((List<FranchiseItem>) -> Unit)? = null,
+    onAddPlanned: ((FranchiseItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val arrowRotation by animateFloatAsState(targetValue = if (expanded) 180f else 0f)
@@ -95,10 +99,17 @@ fun SeasonGroupCard(
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
+                    val next = group.nextMissing.firstOrNull()
                     Text(
-                        text = "${group.seasons.size} " + if (group.seasons.size == 1) "season" else "seasons",
+                        text = "${group.seasons.size} on your list" + when {
+                            next == null -> ""
+                            group.newSeason -> "  ·  New: ${next.label} is out!"
+                            else -> "  ·  ${next.label} " + releaseText(next)
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (group.newSeason) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (group.newSeason) FontWeight.Bold else FontWeight.Normal
                     )
                 }
 
@@ -123,7 +134,7 @@ fun SeasonGroupCard(
                     group.seasons.forEachIndexed { idx, season ->
                         Column {
                             // Label season sequence, e.g. "Season 1" or "Movie 2020"
-                            val seasonNumberText = season.getSeasonLabel()
+                            val seasonNumberText = group.labels[season.aniListId] ?: season.getSeasonLabel()
                             Text(
                                 text = seasonNumberText,
                                 style = MaterialTheme.typography.labelSmall,
@@ -144,8 +155,59 @@ fun SeasonGroupCard(
                             }
                         }
                     }
+
+                    // Smart rows: earlier seasons that aren't on the list, and the next / announced season
+                    if (group.earlierMissing.isNotEmpty() && onMarkWatched != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        SmartRow(
+                            text = "Not on your list: " + group.earlierMissing.joinToString { it.label },
+                            action = "Mark watched",
+                            onClick = { onMarkWatched(group.earlierMissing) },
+                            tag = "mark_earlier_${group.groupId}"
+                        )
+                    }
+                    if (onAddPlanned != null) {
+                        group.nextMissing.take(2).forEach { item ->
+                            Spacer(modifier = Modifier.height(8.dp))
+                            SmartRow(
+                                text = "${item.label} · ${item.title} (${releaseText(item)})",
+                                action = "Add",
+                                onClick = { onAddPlanned(item) },
+                                tag = "add_next_${item.id}"
+                            )
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SmartRow(text: String, action: String, onClick: () -> Unit, tag: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        androidx.compose.material3.TextButton(onClick = onClick, modifier = Modifier.testTag(tag)) {
+            Text(action)
+        }
+    }
+}
+
+private fun releaseText(item: FranchiseItem): String = when (item.status) {
+    "NOT_YET_RELEASED" -> "announced" + (item.year?.let { " $it" } ?: "")
+    "RELEASING" -> "airing now"
+    "FINISHED" -> "out"
+    else -> ""
 }
