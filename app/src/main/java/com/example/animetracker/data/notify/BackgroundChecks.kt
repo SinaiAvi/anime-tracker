@@ -13,7 +13,7 @@ import com.example.animetracker.domain.model.WatchStatus
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
-/** Every ~30 minutes in the background: asks the PC what's downloaded, and AniList what aired. */
+/** Every ~30 minutes in the background: asks the PC what's downloaded; at 08:00 / 20:00 AniList what aired. */
 class BackgroundCheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = (applicationContext as AnimeTrackerApp).container
@@ -37,7 +37,7 @@ object BackgroundChecks {
         }
     }
 
-    /** New episodes of Watching shows since the last check -> notifications. */
+    /** New episodes of Watching shows since the last announcement -> notifications, at 08:00 and 20:00. */
     suspend fun checkAiring(context: Context) {
         val c = (context.applicationContext as AnimeTrackerApp).container
         val store = c.pcLinkStore
@@ -46,11 +46,13 @@ object BackgroundChecks {
             store.setAiringCheckedUntil(nowSec)
             return
         }
-        val window = AiringChecker.window(store.airingCheckedUntil(), nowSec)
-        if (window == null) {
-            if (store.airingCheckedUntil() <= 0L) store.setAiringCheckedUntil(nowSec)
+        val last = store.airingCheckedUntil()
+        if (last <= 0L) {                       // first run: from now on
+            store.setAiringCheckedUntil(nowSec)
             return
         }
+        if (!AiringChecker.slotPassed(last, nowSec)) return   // not 08:00 / 20:00 yet
+        val window = AiringChecker.window(last, nowSec) ?: return
         val watching = c.database.animeDao().getAllSavedAnime()
             .filter { it.watchStatus == WatchStatus.WATCHING.name }
             .map { it.aniListId }

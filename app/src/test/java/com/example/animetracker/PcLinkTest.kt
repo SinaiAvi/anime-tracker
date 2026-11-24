@@ -255,5 +255,14 @@ class PcLinkTest {
         assertEquals(500L..1000L, AiringChecker.window(500, 1000))
         assertEquals((1_000_000L - 172_800L)..1_000_000L, AiringChecker.window(10, 1_000_000))   // max 2 days back
         assertNotNull(AiringChecker.QUERY)
+        // announced at 08:00 and 20:00 only
+        val tz = java.util.TimeZone.getTimeZone("Asia/Jerusalem")
+        fun at(d: Int, h: Int, m: Int) = java.util.Calendar.getInstance(tz).apply { clear(); set(2026, 10, d, h, m, 0) }.timeInMillis / 1000
+        assertFalse(AiringChecker.slotPassed(at(24, 8, 10), at(24, 19, 55), tz))   // 08:10 -> 19:55
+        assertTrue(AiringChecker.slotPassed(at(24, 19, 55), at(24, 20, 20), tz))   // 20:00 passed
+        assertFalse(AiringChecker.slotPassed(at(24, 20, 20), at(24, 20, 50), tz))
+        assertTrue(AiringChecker.slotPassed(at(24, 21, 0), at(25, 8, 5), tz))      // overnight -> 08:00
+        assertTrue(AiringChecker.slotPassed(at(22, 9, 0), at(24, 7, 0), tz))       // phone off for days
+        assertFalse(AiringChecker.slotPassed(0, at(24, 9, 0), tz))                 // first run
     }
 }

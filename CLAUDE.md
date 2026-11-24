@@ -84,7 +84,7 @@ port 9615, switched on in its Settings → Phone, QR code). Away from home: **Ta
   requests): resume position (prefs `pc_player`), marks the episode watched at 85 % (≥1 min videos) through
   `repository.updateUserState` → AniList sync.
 - Notifications (`data/notify/`): channels "Downloaded on the PC" / "New episodes"; `BackgroundCheckWorker`
-  (WorkManager, every 30 min, network) refreshes the PC + `AiringChecker` (AniList `airingSchedules` for
+  (WorkManager, every 30 min, network) refreshes the PC; at the first check after 08:00 and 20:00 (`AiringChecker.SLOTS`, user's choice) `AiringChecker` (AniList `airingSchedules` for
   Watching shows between the last check and now, max 2 days back, first run starts from now). Also checked on
   app resume. Tapping opens `animetracker://anime/<id>` (nav deep link to Details). POST_NOTIFICATIONS asked
   once at first start; Settings shows "Allow notifications" if off.

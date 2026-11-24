@@ -262,7 +262,7 @@ private fun NotificationsCard(viewModel: AnimeViewModel) {
     SectionCard(Icons.Default.Notifications, "Notifications") {
         SwitchRow("Episode downloaded on the PC", "For episodes you asked the PC to download from this phone.",
             downloads) { viewModel.setNotifyDownloads(it) }
-        SwitchRow("New episode out", "Shows you're watching, from AniList's airing schedule (checked every ~30 min).",
+        SwitchRow("New episode out", "Shows you're watching, from AniList's airing schedule - announced twice a day, at 08:00 and 20:00.",
             episodes) { viewModel.setNotifyEpisodes(it) }
         if (!allowed) {
             Text("Notifications are off for this app.", style = MaterialTheme.typography.bodySmall,
