@@ -1,5 +1,12 @@
 # Next steps — plan (written 2026-11-24, for a new session)
 
+**Status 2026-11-24 (same day): items 1-5 BUILT** (commits on `anime-suite` in both repos, tests pass, PC installed).
+Phone APK built (Desktop\AnimeTracker.apk) but NOT installed yet (phone's wireless debugging was off).
+Left over: Details screen "sister seasons" still use the old BFS (item 4 part 2); Save to phone uses the folder as
+its index (no Room table) and positions watched offline are sent only if the PC is reachable at that moment
+(not queued). Real-phone checks of all five still to do.
+
+
 Read both CLAUDE.md files first (this repo + `C:\Users\sinai\Desktop\video capture\CLAUDE.md`). Phone ↔ PC link
 works (PC `app/phone_link.py`, phone `data/pclink/`). Build/test/install commands are in the CLAUDE.md files.
 Phone install: adb over Wi-Fi is already paired (`adb devices` shows `adb-R5CY62NPWER-…`); ask the user first.

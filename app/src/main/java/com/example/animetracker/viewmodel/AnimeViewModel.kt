@@ -204,8 +204,42 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Intent for "Play from PC", or null (with a message) when it can't be played now. */
+    // ---------------- Save to phone (offline) ----------------
+    private val offline = container.offline
+    val offlineSaved = offline.saved
+    val offlineCopying = offline.copying
+
+    fun saveToPhone(context: android.content.Context, anime: Anime, episodes: List<Int>) {
+        val files = pcState.value.downloaded[anime.aniListId].orEmpty()
+        val eps = episodes.filter { it in files && offline.file(anime.aniListId, it) == null }
+        if (eps.isEmpty()) {
+            _userMessage.value = "Nothing to save - already on the phone, or not on the PC."
+            return
+        }
+        for (ep in eps) com.example.animetracker.data.offline.OfflineStore.save(context, anime.aniListId, ep,
+            anime.displayTitle, com.example.animetracker.data.offline.OfflineStore.ext(files[ep]?.name))
+        _userMessage.value = "Saving ${if (eps.size == 1) "episode ${eps[0]}" else "${eps.size} episodes"} to the " +
+            "phone - see the notification."
+    }
+
+    fun deleteFromPhone(context: android.content.Context, anime: Anime, episode: Int) {
+        com.example.animetracker.data.offline.OfflineStore.cancel(context, anime.aniListId, episode)
+        offline.delete(anime.aniListId, episode)
+    }
+
+    fun deleteAllFromPhone() {
+        offline.deleteAll()
+        _userMessage.value = "Deleted the saved episodes from the phone."
+    }
+
+    fun offlineUsedBytes(): Long = offline.usedBytes()
+
+    /** Intent for "Play from PC" (the phone's own copy when saved), or null (with a message). */
     fun pcPlayIntent(context: android.content.Context, anime: Anime, episode: Int): android.content.Intent? {
+        offline.file(anime.aniListId, episode)?.let { f ->
+            return PcPlayerActivity.intent(context, Uri.fromFile(f).toString(), pcLink.token() ?: "-",
+                anime.aniListId, episode, anime.displayTitle)
+        }
         val url = pcLink.fileUrl(anime.aniListId, episode)
         val token = pcLink.token()
         if (url == null || token == null) {

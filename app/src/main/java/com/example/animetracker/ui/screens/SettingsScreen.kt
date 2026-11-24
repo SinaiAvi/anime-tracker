@@ -80,6 +80,7 @@ fun SettingsScreen(viewModel: AnimeViewModel, modifier: Modifier = Modifier) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         PcLinkCard(pc, busy, viewModel)
         if (pc.linked) PcDownloadsCard(pc)
+        if (pc.linked) OfflineCard(viewModel)
         TailscaleCard()
         NotificationsCard(viewModel)
         Spacer(Modifier.height(24.dp))
@@ -221,6 +222,18 @@ private fun PcDownloadsCard(pc: PcLinkState) {
             Text("Recent", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             st.history.take(6).forEach { h -> Muted((if (h.ok) "✓ " else "✗ ") + "${h.label}: ${h.text}") }
         }
+    }
+}
+
+@Composable
+private fun OfflineCard(viewModel: AnimeViewModel) {
+    val saved by viewModel.offlineSaved.collectAsState()
+    val count = saved.values.sumOf { it.size }
+    SectionCard(Icons.Default.Computer, "Saved on the phone") {
+        Muted("Save episodes from the PC to watch without the PC or internet (show page → On your PC → 📱). A saved " +
+            "episode is deleted after you watch it.")
+        Muted("$count episode(s) · ${viewModel.offlineUsedBytes() / 1_048_576} MB")
+        if (count > 0) OutlinedButton(onClick = { viewModel.deleteAllFromPhone() }) { Text("Delete all from the phone") }
     }
 }
 

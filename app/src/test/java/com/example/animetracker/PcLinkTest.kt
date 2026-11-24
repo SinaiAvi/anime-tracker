@@ -278,6 +278,26 @@ class PcLinkTest {
     }
 
     @Test
+    fun savedOnThePhone() {
+        val dir = kotlin.io.path.createTempDirectory("offline").toFile()
+        val store = com.example.animetracker.data.offline.OfflineStore(dir)
+        java.io.File(dir, "7_3.mkv").writeText("x")
+        java.io.File(dir, "7_4.mkv.part").writeText("half")       // still copying: not saved yet
+        java.io.File(dir, "notes.txt").writeText("?")
+        store.refresh()
+        assertEquals(setOf(3), store.saved.value[7]?.keys)
+        assertNotNull(store.file(7, 3))
+        assertNull(store.file(7, 4))
+        assertEquals("mp4", com.example.animetracker.data.offline.OfflineStore.ext("תלתן S02E08.MP4"))
+        assertEquals("mkv", com.example.animetracker.data.offline.OfflineStore.ext(null))
+        store.delete(7, 4)
+        assertFalse(java.io.File(dir, "7_4.mkv.part").exists())
+        store.delete(7, 3)
+        assertNull(store.file(7, 3))
+        dir.deleteRecursively()
+    }
+
+    @Test
     fun episodeBoxesAndWatchedRule() {
         val anime = Anime(aniListId = 7, titleRomaji = "Rock", episodes = null, watchedEpisodes = 3)
         val st = com.example.animetracker.data.pclink.PcLinkState(config = cfg,

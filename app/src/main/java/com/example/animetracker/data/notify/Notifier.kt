@@ -74,6 +74,10 @@ object Notifier {
         }
     }
 
+    fun offlineSaved(context: Context, aniListId: Int, label: String) =
+        post(context, 3_500_000 + aniListId % 100_000, CHANNEL_PC, "Saved on the phone",
+            "$label - you can watch it without the PC.", aniListId)
+
     fun newEpisode(context: Context, aniListId: Int, title: String, episode: Int) {
         val text = "Episode $episode is out."
         post(context, 2_000_000 + (aniListId % 1_000_000), CHANNEL_AIRING, title, text, aniListId)

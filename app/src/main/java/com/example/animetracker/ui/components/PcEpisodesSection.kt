@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.animetracker.data.pclink.PcLinkState
 import com.example.animetracker.domain.model.Anime
 
@@ -82,7 +83,12 @@ fun PcEpisodesSection(
     onPlay: (Int) -> Unit,
     onDownload: (List<Int>, Boolean) -> Unit,
     onRetry: () -> Unit,
-    onWatchOnline: (Int) -> Unit = {}
+    onWatchOnline: (Int) -> Unit = {},
+    /** Save to phone: episodes saved here, copy progress (0-100) of the ones being copied. */
+    saved: Set<Int> = emptySet(),
+    copying: Map<Int, Int> = emptyMap(),
+    onSave: (List<Int>) -> Unit = {},
+    onDeleteSaved: (Int) -> Unit = {}
 ) {
     if (!state.linked) return
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -121,10 +127,18 @@ fun PcEpisodesSection(
                 modifier = Modifier.padding(vertical = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (ep in 1..count) {
-                    EpisodeBox(ep, pcMark(state, anime.aniListId, ep), ep <= anime.watchedEpisodes) { picked = ep }
+                    EpisodeBox(ep, pcMark(state, anime.aniListId, ep), ep <= anime.watchedEpisodes,
+                        when { ep in saved -> "📱"; ep in copying -> "${copying[ep]}%"; else -> "" }) { picked = ep }
                 }
             }
             Spacer(Modifier.size(10.dp))
+            val toSave = onPc.keys.filter { it > anime.watchedEpisodes && it !in saved && it !in copying }.sorted().take(3)
+            if (toSave.isNotEmpty()) {
+                OutlinedButton(onClick = { onSave(toSave) }, enabled = !busy && state.connected,
+                    modifier = Modifier.testTag("save_next_to_phone")) {
+                    Text("📱 Save episode${if (toSave.size > 1) "s" else ""} ${toSave.joinToString(", ")} to the phone")
+                }
+            }
             val missing = (1..count).filter { pcMark(state, anime.aniListId, it) == PcMark.NONE }
             OutlinedButton(
                 onClick = { onDownload(if (anime.episodes != null) missing else emptyList(), true) },
@@ -142,7 +156,10 @@ fun PcEpisodesSection(
             title = { Text("Episode $ep") },
             text = {
                 Text(when (mark) {
-                    PcMark.ON_PC -> "On your PC" + (file?.let { " (${it.size / 1_048_576} MB)" } ?: "") + "."
+                    PcMark.ON_PC -> "On your PC" + (file?.let { " (${it.size / 1_048_576} MB)" } ?: "") + "." +
+                        when { ep in saved -> " Saved on the phone too - plays without the PC; deleted after you watch it."
+                               ep in copying -> " Saving to the phone: ${copying[ep]}%."
+                               else -> "" }
                     PcMark.BUSY -> when (state.busy[anime.aniListId to ep]?.state) {
                         "downloading" -> "The PC is downloading it" +
                             (state.busy[anime.aniListId to ep]?.progress?.let { " (${(it * 100).toInt()}%)" } ?: "") + "."
@@ -156,7 +173,11 @@ fun PcEpisodesSection(
             },
             confirmButton = {
                 when (mark) {
-                    PcMark.ON_PC -> TextButton(onClick = { picked = null; onPlay(ep) }) { Text("Play from PC") }
+                    PcMark.ON_PC -> Row {
+                        if (ep in saved) TextButton(onClick = { picked = null; onDeleteSaved(ep) }) { Text("Delete from phone") }
+                        else if (ep !in copying) TextButton(onClick = { picked = null; onSave(listOf(ep)) }) { Text("Save to phone") }
+                        TextButton(onClick = { picked = null; onPlay(ep) }) { Text(if (ep in saved) "Play" else "Play from PC") }
+                    }
                     PcMark.NONE, PcMark.ASKED -> TextButton(onClick = { picked = null; onDownload(listOf(ep), false) },
                         enabled = !busy) { Text("Download on PC") }
                     PcMark.BUSY -> TextButton(onClick = { picked = null }) { Text("OK") }
@@ -173,7 +194,7 @@ fun PcEpisodesSection(
 }
 
 @Composable
-private fun EpisodeBox(ep: Int, mark: PcMark, watched: Boolean, onClick: () -> Unit) {
+private fun EpisodeBox(ep: Int, mark: PcMark, watched: Boolean, phone: String, onClick: () -> Unit) {
     val (bg, fg) = when (mark) {
         PcMark.ON_PC -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
         PcMark.BUSY, PcMark.ASKED -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
@@ -182,7 +203,7 @@ private fun EpisodeBox(ep: Int, mark: PcMark, watched: Boolean, onClick: () -> U
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(width = 52.dp, height = 40.dp)
+            .size(width = 52.dp, height = 44.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(bg.copy(alpha = if (watched) 0.55f else 1f))
             .border(1.dp, if (mark == PcMark.NONE) MaterialTheme.colorScheme.outlineVariant else Color.Transparent,
@@ -191,7 +212,8 @@ private fun EpisodeBox(ep: Int, mark: PcMark, watched: Boolean, onClick: () -> U
             .testTag("pc_episode_$ep")
     ) {
         val sign = when (mark) { PcMark.ON_PC -> "⬇"; PcMark.BUSY, PcMark.ASKED -> "…"; PcMark.NONE -> "" }
-        Text((if (watched) "✓" else "") + "$ep$sign", color = fg, style = MaterialTheme.typography.labelLarge,
+        Text((if (watched) "✓" else "") + "$ep$sign" + (if (phone.isNotEmpty()) "\n$phone" else ""), color = fg,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, lineHeight = 12.sp, style = MaterialTheme.typography.labelLarge,
             fontWeight = if (mark == PcMark.ON_PC) FontWeight.Bold else FontWeight.Normal)
     }
 }

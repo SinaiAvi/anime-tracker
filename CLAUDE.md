@@ -95,6 +95,12 @@ port 9615, switched on in its Settings → Phone, QR code). Away from home: **Ta
   run it up to ~1 h later; re-set after reboot); the PC = `PcRequestsWorker` every 30 min ONLY while asked-for
   episodes are pending (`onPending`). Requests made while the PC is off/asleep are queued (`Requested.sent=false`,
   episode 0 = whole season) and sent at the first successful contact.
+- Also (2026-11-24): "▶ Watch episode N on aniplus" (PC `/api/link`, exact page; phone guess when the PC is off),
+  "⬇ N on PC · M new" on My List rows, player "Skip intro/recap" (PC `/api/intro` = AniSkip) and "Episode N+1 in
+  10 s" at the credits/end (Cancel), **Save to phone** (`data/offline/Offline.kt`: `OfflineStore` = folder
+  `getExternalFilesDir/offline`, files `<id>_<ep>.<ext>`, `.part` while copying; `OfflineCopyWorker` foreground
+  dataSync with progress notification, Range resume; player plays `file://` via `DefaultDataSource`; deleted after
+  watched), season labels like the PC (Part 1, "Part 1 & 2", movies suggested via `FranchiseGroup.movies`).
 - Emulator e2e (2026-11-24, fake PC on 10.0.2.2:19617): pairing link cold/warm start, ⬇ marks, Download on PC,
   Play from PC streaming all worked. **Not yet installed on the real phone / tried with Tailscale.**
 

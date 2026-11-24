@@ -37,6 +37,8 @@ class AppContainer(app: Application) {
     val pcLinkStore = PcLinkStore(app)
     val pcLink = PcLinkRepository(pcLinkStore, HttpPcApi(), appScope)
     val airing = AiringChecker()
+    /** Episodes copied from the PC to the phone (offline viewing). */
+    val offline = com.example.animetracker.data.offline.OfflineStore(app)
 
     init {
         repository.onUserStateChanged = { syncManager.requestUpload() }

@@ -85,6 +85,8 @@ fun AnimeDetailsScreen(
     val potentialLink by viewModel.potentialWatchLink.collectAsState()
     val pcState by viewModel.pcState.collectAsState()
     val pcBusy by viewModel.pcBusy.collectAsState()
+    val offlineSaved by viewModel.offlineSaved.collectAsState()
+    val offlineCopying by viewModel.offlineCopying.collectAsState()
 
     if (isLoading) {
         Box(
@@ -195,7 +197,12 @@ fun AnimeDetailsScreen(
                             },
                             onDownload = { eps, season -> viewModel.downloadOnPc(currentAnime, eps, season) },
                             onRetry = { viewModel.refreshPc() },
-                            onWatchOnline = { ep -> viewModel.watchOnAniplus(context, currentAnime, ep) }
+                            onWatchOnline = { ep -> viewModel.watchOnAniplus(context, currentAnime, ep) },
+                            saved = offlineSaved[currentAnime.aniListId]?.keys.orEmpty(),
+                            copying = offlineCopying.filterKeys { it.first == currentAnime.aniListId }
+                                .map { (k, c) -> k.second to (if (c.total > 0) (c.done * 100 / c.total).toInt() else 0) }.toMap(),
+                            onSave = { eps -> viewModel.saveToPhone(context, currentAnime, eps) },
+                            onDeleteSaved = { ep -> viewModel.deleteFromPhone(context, currentAnime, ep) }
                         )
                     }
 

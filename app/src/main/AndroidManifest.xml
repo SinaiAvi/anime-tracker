@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- optional (user switches it on in Settings): new-episode check exactly at 08:00 / 20:00, not up to 1 h later -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Save to phone: copying an episode from the PC runs as a visible (progress notification) data sync -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:name="com.example.animetracker.AnimeTrackerApp"
@@ -65,6 +68,10 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
         <!-- Play from PC (Media3 / ExoPlayer) -->
         <activity
             android:name="com.example.animetracker.player.PcPlayerActivity"

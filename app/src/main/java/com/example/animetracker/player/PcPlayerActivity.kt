@@ -89,13 +89,15 @@ class PcPlayerActivity : ComponentActivity() {
     private fun nextEpisode(): Int? {
         val id = intent.getIntExtra(ID, 0)
         val ep = intent.getIntExtra(EP, 0) + 1
-        return if (pcLink.state.value.downloaded[id]?.containsKey(ep) == true) ep else null
+        val saved = (application as AnimeTrackerApp).container.offline.file(id, ep) != null
+        return if (saved || pcLink.state.value.downloaded[id]?.containsKey(ep) == true) ep else null
     }
 
     private fun playNext() {
         val ep = nextEpisode() ?: return
         val id = intent.getIntExtra(ID, 0)
-        val url = pcLink.fileUrl(id, ep) ?: return
+        val url = (application as AnimeTrackerApp).container.offline.file(id, ep)
+            ?.let { android.net.Uri.fromFile(it).toString() } ?: pcLink.fileUrl(id, ep) ?: return
         check(final = true)
         startActivity(intent(this, url, intent.getStringExtra(TOKEN) ?: return, id, ep,
             intent.getStringExtra(TITLE) ?: ""))
@@ -181,7 +183,9 @@ class PcPlayerActivity : ComponentActivity() {
             .setReadTimeoutMs(30_000)
             .setAllowCrossProtocolRedirects(false)
         val p = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+            // file:// = the phone's own copy (Save to phone), http = streamed from the PC
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
+                androidx.media3.datasource.DefaultDataSource.Factory(this, http)))
             .build()
         player = p
         view.player = p
@@ -276,6 +280,10 @@ class PcPlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         player?.release()
         player = null
+        // a saved (offline) copy watched to the end is deleted - it was only for watching away from the PC
+        if (marked && intent.getStringExtra(URL)?.startsWith("file:") == true) {
+            (application as AnimeTrackerApp).container.offline.delete(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0))
+        }
         super.onDestroy()
     }
 }
