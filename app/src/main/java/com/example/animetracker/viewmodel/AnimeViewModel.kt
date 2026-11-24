@@ -175,6 +175,35 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * "Watch on aniplus": the exact episode page from the PC (it knows aniplus's real episode ids); when the PC
+     * can't be reached, the phone's own guess (saved episode link / show link / aniplus search).
+     */
+    fun watchOnAniplus(context: android.content.Context, anime: Anime, episode: Int) {
+        viewModelScope.launch {
+            _pcBusy.value = true
+            val link = if (pcState.value.linked) kotlinx.coroutines.withTimeoutOrNull(22_000L) {
+                pcLink.link(anime.aniListId, episode)
+            } else null
+            _pcBusy.value = false
+            if (link != null && link.url.isEmpty()) {
+                _userMessage.value = link.message.ifBlank { "Episode $episode isn't out yet." }
+                return@launch
+            }
+            val url = link?.url?.takeIf { it.isNotBlank() }
+                ?: anime.episodeUrl ?: anime.watchUrl
+                ?: "https://aniplus.co/animePage?q=" + Uri.encode(anime.titleRomaji)
+            if (link != null && !link.exact) _userMessage.value = "No exact page for this episode yet - opened the " +
+                "aniplus search. Open the show on aniplus once on the PC and it's exact from then on."
+            try {
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                _userMessage.value = "No browser to open $url"
+            }
+        }
+    }
+
     /** Intent for "Play from PC", or null (with a message) when it can't be played now. */
     fun pcPlayIntent(context: android.content.Context, anime: Anime, episode: Int): android.content.Intent? {
         val url = pcLink.fileUrl(anime.aniListId, episode)

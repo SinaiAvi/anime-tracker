@@ -45,6 +45,12 @@ data class PcStatus(
 /** Where an episode's file was stopped last (on the PC or the phone); [updated] = unix seconds. */
 data class PcPosition(val posSec: Double, val durSec: Double, val updated: Long, val watched: Boolean)
 
+/** The exact aniplus page for an episode (exact = /episode/<n>, else the search page; url "" = not out yet). */
+data class PcEpisodeLink(val url: String, val exact: Boolean, val message: String)
+
+/** Intro / recap / credits (seconds), from AniSkip through the PC. */
+data class PcSegment(val type: String, val start: Double, val end: Double)
+
 class PcLinkException(message: String, val unauthorized: Boolean = false) : IOException(message)
 
 /** The PC app's phone API (Video Capture `app/phone_link.py`). */
@@ -58,6 +64,10 @@ interface PcApi {
         PcPosition(0.0, 0.0, 0, false)
     suspend fun setPosition(base: String, token: String, aniListId: Int, episode: Int, posSec: Double, durSec: Double,
                             final: Boolean) {}
+    suspend fun link(base: String, token: String, aniListId: Int, episode: Int): PcEpisodeLink =
+        PcEpisodeLink("", false, "")
+    suspend fun intro(base: String, token: String, aniListId: Int, episode: Int, lengthSec: Double): List<PcSegment> =
+        emptyList()
 }
 
 class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
@@ -113,7 +123,22 @@ class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
             .put("pos", posSec).put("dur", durSec).put("final", final))
     }
 
+    override suspend fun link(base: String, token: String, aniListId: Int, episode: Int): PcEpisodeLink {
+        val j = call(base, token, "/api/link/$aniListId/$episode")
+        return PcEpisodeLink(j.optString("url"), j.optBoolean("exact"), j.optString("message"))
+    }
+
+    override suspend fun intro(base: String, token: String, aniListId: Int, episode: Int, lengthSec: Double) =
+        parseSegments(call(base, token, "/api/intro/$aniListId/$episode?len=${lengthSec.toInt()}"))
+
     companion object {
+        fun parseSegments(j: JSONObject): List<PcSegment> {
+            val a = j.optJSONArray("segments") ?: return emptyList()
+            return (0 until a.length()).mapNotNull { k ->
+                a.optJSONObject(k)?.let { PcSegment(it.optString("type"), it.optDouble("start"), it.optDouble("end")) }
+            }.filter { it.end > it.start }
+        }
+
         private fun ints(a: JSONArray?): List<Int> = if (a == null) emptyList() else (0 until a.length()).map { a.optInt(it) }
 
         fun parseDownloaded(j: JSONObject): PcDownloaded {

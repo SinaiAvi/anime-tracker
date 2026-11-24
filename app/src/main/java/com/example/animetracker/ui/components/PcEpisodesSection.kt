@@ -50,6 +50,14 @@ fun pcMark(state: PcLinkState, aniListId: Int, episode: Int): PcMark = when {
     else -> PcMark.NONE
 }
 
+/** "⬇ 3 on PC · 1 new" for a list card (new = after your progress), or null when nothing is on the PC. */
+fun pcBadge(anime: Anime, state: PcLinkState): String? {
+    val eps = state.downloaded[anime.aniListId]?.keys ?: return null
+    if (eps.isEmpty()) return null
+    val new = eps.count { it > anime.watchedEpisodes }
+    return "⬇ ${eps.size} on PC" + if (new > 0) " · $new new" else ""
+}
+
 /** How many episode boxes to show: AniList's count, else as far as anything is known. */
 fun pcEpisodeCount(anime: Anime, state: PcLinkState): Int {
     anime.episodes?.let { return it }
@@ -73,7 +81,8 @@ fun PcEpisodesSection(
     busy: Boolean,
     onPlay: (Int) -> Unit,
     onDownload: (List<Int>, Boolean) -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onWatchOnline: (Int) -> Unit = {}
 ) {
     if (!state.linked) return
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -99,6 +108,13 @@ fun PcEpisodesSection(
                 Text(state.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(top = 6.dp))
                 TextButton(onClick = onRetry) { Text("Try again") }
+            }
+            val next = anime.watchedEpisodes + 1
+            if (anime.episodes == null || next <= anime.episodes) {
+                androidx.compose.material3.Button(onClick = { onWatchOnline(next) }, enabled = !busy,
+                    modifier = Modifier.padding(top = 8.dp).testTag("watch_on_aniplus")) {
+                    Text("▶ Watch episode $next on aniplus")
+                }
             }
             Text("⬇ on the PC (tap to play) · … downloading · tap another to download it on the PC",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -146,7 +162,12 @@ fun PcEpisodesSection(
                     PcMark.BUSY -> TextButton(onClick = { picked = null }) { Text("OK") }
                 }
             },
-            dismissButton = { TextButton(onClick = { picked = null }) { Text("Close") } }
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { picked = null; onWatchOnline(ep) }) { Text("aniplus") }
+                    TextButton(onClick = { picked = null }) { Text("Close") }
+                }
+            }
         )
     }
 }

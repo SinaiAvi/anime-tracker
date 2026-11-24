@@ -48,8 +48,11 @@ fun SeasonGroupCard(
     onIncrementClick: ((Anime) -> Unit)? = null,
     onMarkWatched: ((List<FranchiseItem>) -> Unit)? = null,
     onAddPlanned: ((FranchiseItem) -> Unit)? = null,
+    /** "⬇ 3 on PC · 1 new" per season (PC link), null = none. */
+    pcBadge: (Anime) -> String? = { null },
     modifier: Modifier = Modifier
 ) {
+    val pcNew = group.seasons.sumOf { s -> pcBadge(s)?.substringAfter(" · ", "")?.substringBefore(" new")?.toIntOrNull() ?: 0 }
     val arrowRotation by animateFloatAsState(targetValue = if (expanded) 180f else 0f)
 
     Card(
@@ -105,7 +108,7 @@ fun SeasonGroupCard(
                             next == null -> ""
                             group.newSeason -> "  ·  New: ${next.label} is out!"
                             else -> "  ·  ${next.label} " + releaseText(next)
-                        },
+                        } + if (pcNew > 0) "  ·  ⬇ $pcNew new on PC" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (group.newSeason) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -134,7 +137,8 @@ fun SeasonGroupCard(
                     group.seasons.forEachIndexed { idx, season ->
                         Column {
                             // Label season sequence, e.g. "Season 1" or "Movie 2020"
-                            val seasonNumberText = group.labels[season.aniListId] ?: season.getSeasonLabel()
+                            val seasonNumberText = (group.labels[season.aniListId] ?: season.getSeasonLabel()) +
+                                (pcBadge(season)?.let { "   $it" } ?: "")
                             Text(
                                 text = seasonNumberText,
                                 style = MaterialTheme.typography.labelSmall,

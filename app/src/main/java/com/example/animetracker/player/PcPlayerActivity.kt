@@ -68,10 +68,69 @@ class PcPlayerActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("pc_player", MODE_PRIVATE) }
     private val key by lazy { "${intent.getIntExtra(ID, 0)}:${intent.getIntExtra(EP, 0)}" }
 
+    private var ticks = 0
     private val tick = object : Runnable {
         override fun run() {
-            check()
-            handler.postDelayed(this, 5_000L)
+            if (ticks++ % 5 == 0) check()
+            overlay()
+            handler.postDelayed(this, 1_000L)
+        }
+    }
+
+    // ---- Skip intro / Next episode (intro times from AniSkip through the PC; next episode if it's on the PC)
+    private var segments: List<com.example.animetracker.data.pclink.PcSegment> = emptyList()
+    private var segmentsAsked = false
+    private lateinit var skipButton: android.widget.Button
+    private lateinit var nextButton: android.widget.Button
+    private lateinit var cancelButton: android.widget.Button
+    private var countdown = -1          // seconds to the next episode; -1 = not counting
+    private var nextCancelled = false
+
+    private fun nextEpisode(): Int? {
+        val id = intent.getIntExtra(ID, 0)
+        val ep = intent.getIntExtra(EP, 0) + 1
+        return if (pcLink.state.value.downloaded[id]?.containsKey(ep) == true) ep else null
+    }
+
+    private fun playNext() {
+        val ep = nextEpisode() ?: return
+        val id = intent.getIntExtra(ID, 0)
+        val url = pcLink.fileUrl(id, ep) ?: return
+        check(final = true)
+        startActivity(intent(this, url, intent.getStringExtra(TOKEN) ?: return, id, ep,
+            intent.getStringExtra(TITLE) ?: ""))
+        finish()
+    }
+
+    private fun overlay() {
+        val p = player ?: return
+        val dur = p.duration
+        if (dur <= 0) return
+        if (!segmentsAsked) {
+            segmentsAsked = true
+            lifecycleScope.launch {
+                segments = pcLink.intro(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0), dur / 1000.0)
+            }
+        }
+        val t = p.currentPosition / 1000.0
+        val seg = segments.firstOrNull { t >= it.start && t < it.end - 2 }
+        val credits = seg?.type == "credits" || dur - p.currentPosition < 30_000L
+        if (seg != null && seg.type != "credits") {
+            skipButton.text = if (seg.type == "recap") "Skip recap" else "Skip intro"
+            skipButton.tag = seg.end
+            skipButton.visibility = android.view.View.VISIBLE
+        } else skipButton.visibility = android.view.View.GONE
+        val next = nextEpisode()
+        if (credits && next != null && !nextCancelled && p.isPlaying) {
+            if (countdown < 0) countdown = 10 else countdown--
+            if (countdown <= 0) { playNext(); return }
+            nextButton.text = "Episode $next in $countdown s ▶"
+            nextButton.visibility = android.view.View.VISIBLE
+            cancelButton.visibility = android.view.View.VISIBLE
+        } else {
+            if (!credits) { countdown = -1; nextCancelled = false }
+            nextButton.visibility = android.view.View.GONE
+            cancelButton.visibility = android.view.View.GONE
         }
     }
 
@@ -94,7 +153,27 @@ class PcPlayerActivity : ComponentActivity() {
             keepScreenOn = true
             setShowSubtitleButton(true)
         }
-        setContentView(view)
+        val root = android.widget.FrameLayout(this)
+        root.addView(view)
+        fun button(text: String, gravity: Int, onClick: () -> Unit) = android.widget.Button(this).apply {
+            this.text = text
+            visibility = android.view.View.GONE
+            setOnClickListener { onClick() }
+            root.addView(this, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, gravity).apply { setMargins(48, 48, 48, 160) })
+        }
+        skipButton = button("Skip intro", android.view.Gravity.BOTTOM or android.view.Gravity.END) {
+            (skipButton.tag as? Double)?.let { player?.seekTo((it * 1000).toLong()) }
+            skipButton.visibility = android.view.View.GONE
+        }
+        nextButton = button("Next episode", android.view.Gravity.BOTTOM or android.view.Gravity.END) { playNext() }
+        cancelButton = button("Cancel", android.view.Gravity.BOTTOM or android.view.Gravity.START) {
+            nextCancelled = true
+            countdown = -1
+            nextButton.visibility = android.view.View.GONE
+            cancelButton.visibility = android.view.View.GONE
+        }
+        setContentView(root)
 
         val http = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(mapOf("Authorization" to "Bearer $token"))
@@ -116,6 +195,7 @@ class PcPlayerActivity : ComponentActivity() {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) {
+                    if (!nextCancelled && nextEpisode() != null) handler.post { playNext() }
                     check()
                     pcLink.sendPosition(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0), p.duration, p.duration, true)
                     prefs.edit().remove(key).apply()

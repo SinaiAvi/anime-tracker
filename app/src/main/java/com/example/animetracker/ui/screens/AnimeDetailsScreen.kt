@@ -194,7 +194,8 @@ fun AnimeDetailsScreen(
                                 viewModel.pcPlayIntent(context, currentAnime, ep)?.let { context.startActivity(it) }
                             },
                             onDownload = { eps, season -> viewModel.downloadOnPc(currentAnime, eps, season) },
-                            onRetry = { viewModel.refreshPc() }
+                            onRetry = { viewModel.refreshPc() },
+                            onWatchOnline = { ep -> viewModel.watchOnAniplus(context, currentAnime, ep) }
                         )
                     }
 

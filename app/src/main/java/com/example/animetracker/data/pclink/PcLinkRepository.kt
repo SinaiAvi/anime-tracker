@@ -260,6 +260,13 @@ class PcLinkRepository(
         }
     }
 
+    /** The exact aniplus page from the PC (null = PC not reachable: use the phone's own guess). */
+    suspend fun link(aniListId: Int, episode: Int): PcEpisodeLink? =
+        runCatching { withPc { b, t -> api.link(b, t, aniListId, episode) } }.getOrNull()
+
+    suspend fun intro(aniListId: Int, episode: Int, lengthSec: Double): List<PcSegment> =
+        runCatching { withPc { b, t -> api.intro(b, t, aniListId, episode, lengthSec) } }.getOrDefault(emptyList())
+
     /** Address for playing an episode from the PC (send the code as `Authorization: Bearer`). */
     fun fileUrl(aniListId: Int, episode: Int): String? {
         val s = _state.value

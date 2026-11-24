@@ -284,6 +284,16 @@ class PcLinkTest {
             downloaded = mapOf(7 to mapOf(6 to PcEpisodeFile(1, "x"))))
         assertEquals(6, pcEpisodeCount(anime, st))
         assertEquals(12, pcEpisodeCount(anime.copy(episodes = 12), st))
+        // My List badge: on the PC, and how many after your progress
+        val st2 = st.copy(downloaded = mapOf(7 to mapOf(2 to PcEpisodeFile(1, "a"), 4 to PcEpisodeFile(1, "b"),
+            5 to PcEpisodeFile(1, "c"))))
+        assertEquals("⬇ 3 on PC · 2 new", com.example.animetracker.ui.components.pcBadge(anime, st2))
+        assertEquals("⬇ 3 on PC", com.example.animetracker.ui.components.pcBadge(anime.copy(watchedEpisodes = 5), st2))
+        assertNull(com.example.animetracker.ui.components.pcBadge(anime.copy(aniListId = 8), st2))
+        // intro times from the PC
+        val segs = HttpPcApi.parseSegments(JSONObject("""{"segments": [{"type": "intro", "start": 60.0, "end": 150.0},
+            {"type": "credits", "start": 1300, "end": 1290}], "mal": 55}"""))
+        assertEquals(listOf(com.example.animetracker.data.pclink.PcSegment("intro", 60.0, 150.0)), segs)
         assertTrue(PcPlayerActivity.isWatched(20 * 60_000L, 23 * 60_000L))
         assertFalse(PcPlayerActivity.isWatched(10 * 60_000L, 23 * 60_000L))
         assertFalse(PcPlayerActivity.isWatched(50_000L, 55_000L))   // short clip

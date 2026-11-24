@@ -51,6 +51,7 @@ fun MyListScreen(
     modifier: Modifier = Modifier
 ) {
     val account by viewModel.account.collectAsState()
+    val pcState by viewModel.pcState.collectAsState()
     val syncState by viewModel.syncState.collectAsState()
     val lastSyncAt by viewModel.lastSyncAt.collectAsState()
     val groupedList by viewModel.savedGroupedAnime.collectAsState()
@@ -199,6 +200,7 @@ fun MyListScreen(
                         onIncrementClick = { anime -> viewModel.incrementEpisode(anime) },
                         onMarkWatched = { items -> viewModel.markSeasonsWatched(items) },
                         onAddPlanned = { item -> viewModel.addToPlanned(item) },
+                        pcBadge = { anime -> com.example.animetracker.ui.components.pcBadge(anime, pcState) },
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
                 }
