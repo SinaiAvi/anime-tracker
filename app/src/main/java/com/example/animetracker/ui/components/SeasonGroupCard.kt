@@ -171,6 +171,15 @@ fun SeasonGroupCard(
                         )
                     }
                     if (onAddPlanned != null) {
+                        group.movies.take(4).forEach { item ->
+                            Spacer(modifier = Modifier.height(8.dp))
+                            SmartRow(
+                                text = "${item.label} · ${item.title}",
+                                action = "Add",
+                                onClick = { onAddPlanned(item) },
+                                tag = "add_movie_${item.id}"
+                            )
+                        }
                         group.nextMissing.take(2).forEach { item ->
                             Spacer(modifier = Modifier.height(8.dp))
                             SmartRow(

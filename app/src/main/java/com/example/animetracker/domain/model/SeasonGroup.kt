@@ -13,6 +13,8 @@ data class SeasonGroup(
     val earlierMissing: List<FranchiseItem> = emptyList(),
     /** Seasons after it: the next one to add, announced ones. */
     val nextMissing: List<FranchiseItem> = emptyList(),
+    /** Movies of the franchise not on the list ("Movie (2024) · title — Add"). */
+    val movies: List<FranchiseItem> = emptyList(),
     /** The last season on the list is completed and the next one is out. */
     val newSeason: Boolean = false
 )

@@ -48,7 +48,8 @@ data class FranchiseGroup(
     val items: List<FranchiseItem>,          // on the list, in watch (airing) order
     val missing: List<FranchiseItem>,        // main-line seasons not on the list
     val earlierMissing: List<FranchiseItem>, // ... before the furthest season on the list
-    val nextMissing: List<FranchiseItem>     // ... after it (next season, announced seasons)
+    val nextMissing: List<FranchiseItem>,    // ... after it (next season, announced seasons)
+    val movies: List<FranchiseItem> = emptyList()  // movies one hop from the main line, not on the list
 )
 
 object FranchiseResolver {
@@ -85,6 +86,18 @@ object FranchiseResolver {
             want = want.flatMap { id ->
                 cache[id]?.relations.orEmpty().filter { it.type in MAIN_RELATIONS && it.id !in seen }.map { it.id }
             }.toSet()
+        }
+        // movies next to the main line (side stories / parent links), one hop only: suggested, never crawled from
+        val movies = seen.flatMap { id ->
+            cache[id]?.relations.orEmpty().filter { it.type in GROUP_RELATIONS && it.format == "MOVIE" }.map { it.id }
+        }.toSet()
+        val missingMovies = movies.filter { id -> cache[id]?.let { now - it.fetchedAt > REFRESH_MS } ?: true }
+            .take(maxOf(0, MAX_NODES - cache.size))
+        if (missingMovies.isNotEmpty()) {
+            for (node in fetch(missingMovies)) {
+                cache[node.id] = node
+                fetched += node
+            }
         }
         return fetched
     }
@@ -123,7 +136,7 @@ object FranchiseResolver {
                 val sn = seasonNo[n.id]
                 if (sn != null) {
                     if (seasons.size == 1) return "TV series"
-                    return "Season ${sn.first}" + (sn.second?.let { " · Part $it" } ?: "")
+                    return "Season ${sn.first}" + (sn.second?.let { " · " + partText(n, it) } ?: "")
                 }
                 var name = when (n.format) {
                     "MOVIE" -> "Movie"; "OVA" -> "OVA"; "ONA" -> "ONA"; "SPECIAL" -> "Special"
@@ -144,7 +157,9 @@ object FranchiseResolver {
             val furthest = items.filter { it.season != null }.maxWithOrNull(itemOrder)
             val earlier = if (furthest == null) emptyList() else missing.filter { itemOrder.compare(it, furthest) < 0 }
             val next = if (furthest == null) missing else missing.filter { itemOrder.compare(it, furthest) > 0 }
-            FranchiseGroup(first.id, baseName(first), items, missing, earlier, next)
+            val movies = nodes.values.filter { it.id !in onList && it.format == "MOVIE" }.map { item(it) }
+                .sortedWith(itemOrder)
+            FranchiseGroup(first.id, baseName(first), items, missing, earlier, next, movies)
         }
     }
 
@@ -160,7 +175,18 @@ object FranchiseResolver {
                 out[n.id] = season to part
             }
         }
+        // a season split into parts: its first entry is "Part 1" even without it in the title; a season with
+        // one entry has no part label (e.g. "4th Season Part 1 & 2" is one entry = Season 4)
+        val count = out.values.groupingBy { it.first }.eachCount()
+        for ((id, sp) in out.toMap()) out[id] = sp.first to (if ((count[sp.first] ?: 0) > 1) (sp.second ?: 1) else null)
         return out
+    }
+
+    /** "Part 2", or "Part 1 & 2" when one entry covers two parts (Slime "4th Season Part 1 & 2"). */
+    fun partText(n: FranchiseNode, part: Int): String {
+        val m = Regex("(?i)\\b(?:part|cour)\\s*(\\d+)\\s*(?:&|and|\\+)\\s*(\\d+)").find(n.titles.joinToString(" "))
+        return if (m != null && m.groupValues[1].toInt() == part) "Part ${m.groupValues[1]} & ${m.groupValues[2]}"
+        else "Part $part"
     }
 
     fun partNumber(n: FranchiseNode): Int? {

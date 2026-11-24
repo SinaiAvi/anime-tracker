@@ -683,6 +683,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
                 labels = g.items.associate { it.id to it.label },
                 earlierMissing = g.earlierMissing,
                 nextMissing = g.nextMissing,
+                movies = g.movies,
                 newSeason = last?.watchStatus == WatchStatus.COMPLETED &&
                     next != null && next.status in setOf("RELEASING", "FINISHED")
             )

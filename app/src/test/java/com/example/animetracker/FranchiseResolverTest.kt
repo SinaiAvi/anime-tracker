@@ -40,10 +40,21 @@ class FranchiseResolverTest {
     }
 
     @Test
+    fun `parts like the PC`() {
+        val a = node(1, "TV", "X", 2019)
+        val b = node(2, "TV", "X 2nd Season Part 1 & 2", 2021)
+        assertEquals(mapOf(1 to (1 to null), 2 to (2 to null)), FranchiseResolver.numberSeasons(listOf(a, b)))
+        assertEquals("Part 1 & 2", FranchiseResolver.partText(
+            node(3, "TV", "Tensei Shitara Slime Datta Ken 4th Season Part 1 & 2", 2026), 1))
+        assertEquals("Part 2", FranchiseResolver.partText(node(4, "TV", "Y Part 2", 2026), 2))
+    }
+
+    @Test
     fun `crawl follows the main line only, in few requests`() {
         val (cache, calls) = crawled(listOf(6, 8, 50, 55))
         assertTrue(cache.keys.containsAll(listOf(1, 2, 3, 4, 5, 6, 7)))
-        assertFalse(99 in cache || 51 in cache || 52 in cache)
+        assertFalse(99 in cache || 98 in cache)
+        assertTrue("movies next to the main line are read (to suggest them)", 51 in cache && 3 in cache)
         assertTrue("requests: $calls", calls <= 8)
     }
 
@@ -53,15 +64,19 @@ class FranchiseResolverTest {
         val groups = FranchiseResolver.group(list, crawled(list).first).associateBy { it.title }
         assertEquals(setOf("Rock", "Pirates"), groups.keys)
         val rock = groups.getValue("Rock")
-        assertEquals(listOf("Season 4", "OVA (2025)"), rock.items.map { it.label })
+        assertEquals(listOf("Season 4 · Part 1", "OVA (2025)"), rock.items.map { it.label })
         assertEquals(
-            listOf("Season 1", "Season 2", "Season 3", "Season 3 · Part 2", "Season 4 · Part 2"),
+            listOf("Season 1", "Season 2", "Season 3 · Part 1", "Season 3 · Part 2", "Season 4 · Part 2"),
             rock.missing.map { it.label }
         )
         assertEquals(listOf(1, 2, 4, 5), rock.earlierMissing.map { it.id })
         assertEquals(listOf(7), rock.nextMissing.map { it.id })
         assertEquals("NOT_YET_RELEASED", rock.nextMissing.single().status)
+        assertEquals(listOf(3), rock.movies.map { it.id })
+        assertEquals("Movie (2022)", rock.movies.single().label)
         val pirates = groups.getValue("Pirates")
+        assertEquals(19, pirates.movies.size)
+        assertFalse(55 in pirates.movies.map { it.id })
         assertEquals(listOf("TV series", "Movie (2004)"), pirates.items.map { it.label })
         assertTrue(pirates.missing.isEmpty())
     }
