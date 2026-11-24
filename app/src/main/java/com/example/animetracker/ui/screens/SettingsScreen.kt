@@ -264,6 +264,20 @@ private fun NotificationsCard(viewModel: AnimeViewModel) {
             downloads) { viewModel.setNotifyDownloads(it) }
         SwitchRow("New episode out", "Shows you're watching, from AniList's airing schedule - announced twice a day, at 08:00 and 20:00.",
             episodes) { viewModel.setNotifyEpisodes(it) }
+        var exact by remember { mutableStateOf(com.example.animetracker.data.notify.BackgroundChecks.exactAllowed(context)) }
+        androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+            exact = com.example.animetracker.data.notify.BackgroundChecks.exactAllowed(context)
+            allowed = Notifier.allowed(context)
+            onPauseOrDispose { }
+        }
+        if (episodes && !exact && Build.VERSION.SDK_INT >= 31) {
+            Muted("Android may announce new episodes up to an hour after 08:00 / 20:00. To get them on time, allow " +
+                "\"Alarms & reminders\" for this app.")
+            OutlinedButton(onClick = {
+                context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:" + context.packageName)))
+            }) { Text("Allow alarms & reminders") }
+        }
         if (!allowed) {
             Text("Notifications are off for this app.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error)

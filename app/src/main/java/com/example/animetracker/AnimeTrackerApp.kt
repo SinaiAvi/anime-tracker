@@ -43,6 +43,8 @@ class AppContainer(app: Application) {
         pcLink.onFinished = { done ->
             if (pcLinkStore.notifyDownloads.first()) Notifier.pcDownloaded(app, done)
         }
+        // background PC checks only while episodes you asked for are pending
+        pcLink.onPending = { pending -> BackgroundChecks.watchRequests(app, pending) }
     }
 }
 

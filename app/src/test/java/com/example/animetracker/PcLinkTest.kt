@@ -2,6 +2,7 @@ package com.example.animetracker
 
 import android.app.Application
 import com.example.animetracker.data.notify.AiringChecker
+import com.example.animetracker.data.notify.BackgroundChecks
 import com.example.animetracker.data.pclink.HttpPcApi
 import com.example.animetracker.data.pclink.PcApi
 import com.example.animetracker.data.pclink.PcBusy
@@ -231,6 +232,52 @@ class PcLinkTest {
     }
 
     @Test
+    fun requestsWhilePcIsAsleepAreSentWhenItWakes() = runBlocking {
+        val store = MemStore()
+        val pc = FakePc(up = setOf(home))
+        val repo = PcLinkRepository(store, pc, scope)
+        val pending = mutableListOf<Boolean>()
+        repo.onPending = { pending += it }
+        val finished = mutableListOf<Requested>()
+        repo.onFinished = { finished += it }
+        repo.pair(cfg)
+        assertEquals(false, pending.last())                // nothing asked: no background checks
+
+        pc.up = emptySet()                                  // PC asleep
+        val r = repo.requestDownload(7, "Rock", listOf(3)).getOrThrow()
+        assertTrue(r.queued)
+        assertTrue(r.message.contains("as soon as it's on"))
+        assertTrue(pc.asked.isEmpty())
+        assertEquals(listOf(Requested(7, 3, "Rock", store.req.single().at, sent = false)), store.req)
+        assertEquals(true, pending.last())                 // background checks on
+        assertEquals(PcMark.ASKED, pcMark(repo.state.value, 7, 3))
+        repo.requestDownload(8, "Jazz", emptyList(), season = true).getOrThrow()   // whole season, queued
+        assertFalse(repo.refresh())                         // still asleep: kept
+        assertEquals(2, store.req.size)
+
+        pc.up = setOf(home)                                 // PC wakes up
+        assertTrue(repo.refresh())
+        assertEquals(setOf(Triple(7, listOf(3), false), Triple(8, emptyList<Int>(), true)), pc.asked.toSet())
+        assertTrue(store.req.all { it.sent })
+        assertEquals(listOf(7 to 3), store.req.map { it.aniListId to it.episode })   // season: PC had nothing to add
+        assertEquals(PcMark.BUSY, pcMark(repo.state.value, 7, 3))
+
+        pc.busy.clear()
+        pc.shows[7] = mutableMapOf(3 to PcEpisodeFile(5, "c.mp4"))
+        repo.refresh()
+        assertEquals(listOf(3), finished.map { it.episode })
+        assertTrue(store.req.isEmpty())
+        assertEquals(false, pending.last())                // nothing left: background checks stop
+    }
+
+    @Test
+    fun requestFormatIsReadBack() {
+        val r = Requested(7, 3, "Rock | Roll", 99L, sent = false)
+        assertEquals(r.copy(title = "Rock / Roll"), Requested.decode(r.encode()))
+        assertEquals(Requested(7, 3, "Old", 99L, sent = true), Requested.decode("7|3|99|Old"))   // older format
+    }
+
+    @Test
     fun episodeBoxesAndWatchedRule() {
         val anime = Anime(aniListId = 7, titleRomaji = "Rock", episodes = null, watchedEpisodes = 3)
         val st = com.example.animetracker.data.pclink.PcLinkState(config = cfg,
@@ -264,5 +311,9 @@ class PcLinkTest {
         assertTrue(AiringChecker.slotPassed(at(24, 21, 0), at(25, 8, 5), tz))      // overnight -> 08:00
         assertTrue(AiringChecker.slotPassed(at(22, 9, 0), at(24, 7, 0), tz))       // phone off for days
         assertFalse(AiringChecker.slotPassed(0, at(24, 9, 0), tz))                 // first run
+        // the alarm: next 08:00 / 20:00
+        assertEquals(at(24, 20, 0) * 1000, BackgroundChecks.nextSlot(at(24, 9, 30) * 1000, tz))
+        assertEquals(at(25, 8, 0) * 1000, BackgroundChecks.nextSlot(at(24, 20, 0) * 1000, tz))
+        assertEquals(at(24, 8, 0) * 1000, BackgroundChecks.nextSlot(at(24, 7, 59) * 1000, tz))
     }
 }

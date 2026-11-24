@@ -45,7 +45,9 @@ class PcLinkRepository(
     private val scope: CoroutineScope,
     private val now: () -> Long = { System.currentTimeMillis() },
     /** Episodes the phone asked for that are now on the PC (-> "downloaded" notification). */
-    var onFinished: suspend (List<Requested>) -> Unit = {}
+    var onFinished: suspend (List<Requested>) -> Unit = {},
+    /** Called with true while asked-for episodes are pending (background checks run only then). */
+    var onPending: (Boolean) -> Unit = {}
 ) {
     private val _state = MutableStateFlow(PcLinkState())
     val state: StateFlow<PcLinkState> = _state.asStateFlow()
@@ -154,6 +156,7 @@ class PcLinkRepository(
         if (store.currentConfig() == null) return false
         _state.update { it.copy(checking = true) }
         return try {
+            sendQueued()
             val d = withPc { base, token -> api.downloaded(base, token) }
             val status = if (withStatus) runCatching { withPc { b, t -> api.status(b, t) } }.getOrNull() else null
             val finished = settleRequests(d)
@@ -165,10 +168,27 @@ class PcLinkRepository(
                     status = status ?: it.status, updatedAt = now())
             }
             if (finished.isNotEmpty()) onFinished(finished)
+            onPending(req.isNotEmpty())
             true
         } catch (e: Exception) {
             _state.update { it.copy(connected = false, checking = false, error = e.message ?: "PC not reachable") }
             false
+        }
+    }
+
+    /** Requests made while the PC was off / asleep: sent now that it answers (one call per show). */
+    private suspend fun sendQueued() {
+        val queued = store.requested().filter { !it.sent }
+        if (queued.isEmpty()) return
+        for ((id, list) in queued.groupBy { it.aniListId }) {
+            val season = list.any { it.episode == 0 }
+            val eps = list.map { it.episode }.filter { it > 0 }.distinct().sorted()
+            val r = withPc { b, t -> api.download(b, t, id, eps, season, list.first().title) }
+            val wanted = if (r.ok) (r.asked + r.waiting).distinct() else emptyList()
+            val rest = store.requested().filter { !(it.aniListId == id && !it.sent) }
+            val first = list.minOf { it.at }
+            store.setRequested(rest + wanted.filter { ep -> rest.none { it.aniListId == id && it.episode == ep } }
+                .map { Requested(id, it, list.first().title, first) })
         }
     }
 
@@ -178,7 +198,11 @@ class PcLinkRepository(
         if (req.isEmpty()) return emptyList()
         val done = req.filter { d.shows[it.aniListId]?.containsKey(it.episode) == true }
         val busy = d.busy.map { it.aniListId to it.episode }.toSet()
-        val keep = req.filter { it !in done && (now() - it.at < 3 * 86_400_000L || (it.aniListId to it.episode) in busy) }
+        // sent: forgotten 3 days after asking (unless the PC still works on it); unsent: kept 2 weeks
+        val keep = req.filter {
+            it !in done && (!it.sent && now() - it.at < 14 * 86_400_000L ||
+                now() - it.at < 3 * 86_400_000L || (it.aniListId to it.episode) in busy)
+        }
         if (keep.size != req.size) store.setRequested(keep)
         return done
     }
@@ -186,7 +210,15 @@ class PcLinkRepository(
     /** "Download on PC": one episode, several, or the whole season (the PC skips what it has / isn't out). */
     suspend fun requestDownload(aniListId: Int, title: String, episodes: List<Int>, season: Boolean = false):
         Result<PcDownloadResult> = runCatching {
-        val r = withPc { b, t -> api.download(b, t, aniListId, episodes, season, title) }
+        val r = try {
+            withPc { b, t -> api.download(b, t, aniListId, episodes, season, title) }
+        } catch (e: PcLinkException) {
+            if (e.unauthorized || store.currentConfig() == null) throw e
+            return@runCatching queue(aniListId, title, episodes, season)
+        } catch (e: java.io.IOException) {
+            if (store.currentConfig() == null) throw e
+            return@runCatching queue(aniListId, title, episodes, season)
+        }
         if (!r.ok) throw PcLinkException(r.message.ifBlank { "The PC couldn't add it" })
         val wanted = (r.asked + r.waiting).distinct()
         if (wanted.isNotEmpty()) {
@@ -197,6 +229,22 @@ class PcLinkRepository(
         }
         refresh()
         r
+    }
+
+    /** The PC is off / asleep / away: keep the request and send it when the PC answers. */
+    private suspend fun queue(aniListId: Int, title: String, episodes: List<Int>, season: Boolean): PcDownloadResult {
+        val old = store.requested()
+        val eps = (if (season) listOf(0) else emptyList()) + episodes
+        val add = eps.distinct().filter { ep -> old.none { it.aniListId == aniListId && it.episode == ep } }
+            .map { Requested(aniListId, it, title, now(), sent = false) }
+        val all = old + add
+        store.setRequested(all)
+        _state.update { it.copy(requested = all.map { r -> r.aniListId to r.episode }.toSet()) }
+        onPending(true)
+        val what = if (season) "The whole season" else if (episodes.size == 1) "Episode ${episodes[0]}" else
+            "${episodes.size} episodes"
+        return PcDownloadResult(true, emptyList(), emptyList(), episodes, emptyList(),
+            "The PC isn't reachable now (off or asleep?). $what will be sent to it as soon as it's on.", queued = true)
     }
 
     /** Address for playing an episode from the PC (send the code as `Authorization: Bearer`). */

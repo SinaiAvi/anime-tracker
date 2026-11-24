@@ -133,7 +133,7 @@ fun PcEpisodesSection(
                         "chrome" -> "The PC is trying aniplus's free servers for it right now."
                         else -> "Waiting in the PC's download line."
                     }
-                    PcMark.ASKED -> "You asked the PC for it - waiting for the PC to report it."
+                    PcMark.ASKED -> "You asked the PC for it - it's sent / reported as soon as the PC is on."
                     PcMark.NONE -> "Not on your PC. The PC opens it on aniplus, tries the free servers and " +
                         "downloads the best one - you'll get a notification."
                 })

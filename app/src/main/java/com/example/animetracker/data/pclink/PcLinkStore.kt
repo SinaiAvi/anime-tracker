@@ -13,16 +13,24 @@ import kotlinx.coroutines.flow.map
 
 private val Context.pcLinkDataStore by preferencesDataStore(name = "pc_link")
 
-/** One episode the phone asked the PC to download (and when), until it is on the PC. */
-data class Requested(val aniListId: Int, val episode: Int, val title: String, val at: Long) {
-    fun encode() = "$aniListId|$episode|$at|${title.replace('|', '/')}"
+/**
+ * One episode the phone asked the PC to download (and when), until it is on the PC. [sent] = false: the PC
+ * was off / unreachable - it is sent as soon as the PC answers. Episode 0 = "the whole season" (not sent yet).
+ */
+data class Requested(val aniListId: Int, val episode: Int, val title: String, val at: Long, val sent: Boolean = true) {
+    fun encode() = "$aniListId|$episode|$at|${if (sent) 1 else 0}|${title.replace('|', '/')}"
 
     companion object {
         fun decode(s: String): Requested? {
-            val p = s.split('|', limit = 4)
-            if (p.size != 4) return null
-            return Requested(p[0].toIntOrNull() ?: return null, p[1].toIntOrNull() ?: return null, p[3],
-                p[2].toLongOrNull() ?: 0L)
+            val p = s.split('|', limit = 5)
+            val id = p.getOrNull(0)?.toIntOrNull() ?: return null
+            val ep = p.getOrNull(1)?.toIntOrNull() ?: return null
+            val at = p.getOrNull(2)?.toLongOrNull() ?: 0L
+            return when {
+                p.size == 5 && p[3] in setOf("0", "1") -> Requested(id, ep, p[4], at, p[3] == "1")
+                p.size >= 4 -> Requested(id, ep, s.split('|', limit = 4)[3], at)   // older format
+                else -> null
+            }
         }
     }
 }

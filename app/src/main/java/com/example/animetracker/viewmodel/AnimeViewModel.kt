@@ -169,7 +169,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _pcBusy.value = true
             pcLink.requestDownload(anime.aniListId, anime.displayTitle, episodes, season)
-                .onSuccess { _userMessage.value = it.message + if (it.asked.isNotEmpty()) " You'll get a notification when it's ready." else "" }
+                .onSuccess { _userMessage.value = it.message + if (it.asked.isNotEmpty() || it.queued) " You'll get a notification when it's ready." else "" }
                 .onFailure { _userMessage.value = it.message ?: "The PC didn't answer." }
             _pcBusy.value = false
         }

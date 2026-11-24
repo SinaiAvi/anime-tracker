@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- "Episode downloaded on your PC" / "New episode out" -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- re-set the 08:00 / 20:00 new-episode alarm after a restart -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- optional (user switches it on in Settings): new-episode check exactly at 08:00 / 20:00, not up to 1 h later -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:name="com.example.animetracker.AnimeTrackerApp"
@@ -52,6 +56,15 @@
                     android:host="pc-link" />
             </intent-filter>
         </activity>
+        <!-- 08:00 / 20:00 new-episode check (alarm), and after a reboot -->
+        <receiver
+            android:name="com.example.animetracker.data.notify.AiringAlarmReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <!-- Play from PC (Media3 / ExoPlayer) -->
         <activity
             android:name="com.example.animetracker.player.PcPlayerActivity"

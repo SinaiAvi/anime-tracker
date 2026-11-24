@@ -27,7 +27,9 @@ data class PcDownloadResult(
     val onPc: List<Int>,
     val waiting: List<Int>,
     val notOut: List<Int>,
-    val message: String
+    val message: String,
+    /** The PC was off: kept on the phone, sent when the PC answers. */
+    val queued: Boolean = false
 )
 
 data class PcHistoryItem(val time: Long, val label: String, val text: String, val ok: Boolean)
