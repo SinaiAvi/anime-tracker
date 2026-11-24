@@ -42,6 +42,9 @@ data class PcStatus(
     val history: List<PcHistoryItem>
 )
 
+/** Where an episode's file was stopped last (on the PC or the phone); [updated] = unix seconds. */
+data class PcPosition(val posSec: Double, val durSec: Double, val updated: Long, val watched: Boolean)
+
 class PcLinkException(message: String, val unauthorized: Boolean = false) : IOException(message)
 
 /** The PC app's phone API (Video Capture `app/phone_link.py`). */
@@ -51,6 +54,10 @@ interface PcApi {
     suspend fun status(base: String, token: String): PcStatus
     suspend fun download(base: String, token: String, aniListId: Int, episodes: List<Int>, season: Boolean,
                          title: String): PcDownloadResult
+    suspend fun position(base: String, token: String, aniListId: Int, episode: Int): PcPosition =
+        PcPosition(0.0, 0.0, 0, false)
+    suspend fun setPosition(base: String, token: String, aniListId: Int, episode: Int, posSec: Double, durSec: Double,
+                            final: Boolean) {}
 }
 
 class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
@@ -93,6 +100,17 @@ class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
         if (season) body.put("season", true)
         body.put("episodes", JSONArray(episodes))
         return parseDownloadResult(call(base, token, "/api/download", body))
+    }
+
+    override suspend fun position(base: String, token: String, aniListId: Int, episode: Int): PcPosition {
+        val j = call(base, token, "/api/position/$aniListId/$episode")
+        return PcPosition(j.optDouble("pos", 0.0), j.optDouble("dur", 0.0), j.optLong("updated"), j.optBoolean("watched"))
+    }
+
+    override suspend fun setPosition(base: String, token: String, aniListId: Int, episode: Int, posSec: Double,
+                                     durSec: Double, final: Boolean) {
+        call(base, token, "/api/position", JSONObject().put("id", aniListId).put("ep", episode)
+            .put("pos", posSec).put("dur", durSec).put("final", final))
     }
 
     companion object {

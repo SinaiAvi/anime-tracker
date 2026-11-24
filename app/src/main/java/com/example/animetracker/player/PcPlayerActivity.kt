@@ -46,6 +46,15 @@ class PcPlayerActivity : ComponentActivity() {
                 .putExtra(URL, url).putExtra(TOKEN, token).putExtra(ID, aniListId).putExtra(EP, episode)
                 .putExtra(TITLE, title)
 
+        /**
+         * Where to start: the newer of this phone's stop ([localMs] at [localAt] ms) and the PC's ([pcPosSec] at
+         * [pcUpdatedSec] s, from the PC's player, VLC & co. or this phone before). 0 = from the start.
+         */
+        fun startAt(localMs: Long, localAt: Long, pcPosSec: Double?, pcUpdatedSec: Long?, pcWatched: Boolean = false): Long {
+            if (pcPosSec == null || pcUpdatedSec == null || pcUpdatedSec * 1000 <= localAt) return localMs
+            return if (pcWatched) 0L else (pcPosSec * 1000).toLong()
+        }
+
         /** Watched once 85 % is played (a few-minute clip doesn't count). */
         fun isWatched(positionMs: Long, durationMs: Long): Boolean =
             durationMs >= 60_000L && positionMs >= durationMs * WATCHED_AT
@@ -53,6 +62,8 @@ class PcPlayerActivity : ComponentActivity() {
 
     private var player: ExoPlayer? = null
     private var marked = false
+    private var lastSent = 0L
+    private val pcLink by lazy { (application as AnimeTrackerApp).container.pcLink }
     private val handler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("pc_player", MODE_PRIVATE) }
     private val key by lazy { "${intent.getIntExtra(ID, 0)}:${intent.getIntExtra(EP, 0)}" }
@@ -96,8 +107,6 @@ class PcPlayerActivity : ComponentActivity() {
         player = p
         view.player = p
         p.setMediaItem(MediaItem.Builder().setUri(url).setMediaId(key).build())
-        val resume = prefs.getLong(key, 0L)
-        if (resume > 0) p.seekTo(resume)
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Toast.makeText(this@PcPlayerActivity,
@@ -108,23 +117,45 @@ class PcPlayerActivity : ComponentActivity() {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) {
                     check()
+                    pcLink.sendPosition(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0), p.duration, p.duration, true)
                     prefs.edit().remove(key).apply()
                 }
             }
         })
-        p.prepare()
-        p.playWhenReady = true
+        // resume where it was stopped last - here or on the PC (asked first, ~3 s at most)
+        val localMs = prefs.getLong(key, 0L)
+        val localAt = prefs.getLong("$key:t", 0L)
+        lifecycleScope.launch {
+            val pc = kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                pcLink.position(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0))
+            }
+            val start = startAt(localMs, localAt, pc?.posSec, pc?.updated, pc?.watched == true)
+            if (start > 5_000L) {
+                p.seekTo(start)
+                Toast.makeText(this@PcPlayerActivity, "Resuming at ${start / 60_000}:${"%02d".format(start / 1000 % 60)}" +
+                    if (pc != null && start != localMs) " (where you stopped on the PC)" else "", Toast.LENGTH_SHORT).show()
+            }
+            p.prepare()
+            p.playWhenReady = true
+        }
         title = intent.getStringExtra(TITLE)
         Toast.makeText(this, "${intent.getStringExtra(TITLE)} - episode ${intent.getIntExtra(EP, 0)}",
             Toast.LENGTH_SHORT).show()
     }
 
-    private fun check() {
+    /** Saves the spot here and tells the PC (every 15 s while playing, and when stopped: [final]). */
+    private fun check(final: Boolean = false) {
         val p = player ?: return
         val pos = p.currentPosition
         val dur = p.duration
-        if (dur > 0 && p.playbackState != Player.STATE_ENDED) {
-            if (dur - pos > 30_000L) prefs.edit().putLong(key, pos).apply() else prefs.edit().remove(key).apply()
+        if (dur > 0 && p.playbackState != Player.STATE_ENDED && pos > 0) {
+            if (dur - pos > 30_000L) prefs.edit().putLong(key, pos).putLong("$key:t", System.currentTimeMillis()).apply()
+            else prefs.edit().remove(key).putLong("$key:t", System.currentTimeMillis()).apply()
+            val now = System.currentTimeMillis()
+            if (pos > 5_000L && (final || (p.isPlaying && now - lastSent >= 15_000L))) {
+                lastSent = now
+                pcLink.sendPosition(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0), pos, dur, final)
+            }
         }
         if (!marked && dur > 0 && isWatched(pos, dur)) {
             marked = true
@@ -156,7 +187,7 @@ class PcPlayerActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        check()
+        check(final = true)
         handler.removeCallbacks(tick)
         player?.pause()
         super.onStop()

@@ -81,7 +81,8 @@ port 9615, switched on in its Settings → Phone, QR code). Away from home: **Ta
 - Details screen: "On your PC" section (`ui/components/PcEpisodesSection.kt`): episode boxes ⬇ (on PC → Play from
   PC), … (line/Chrome/downloading), tap → Download on PC; "Download the whole season on PC" (`season: true`).
 - `player/PcPlayerActivity` (Media3 ExoPlayer 1.10.1, `DefaultHttpDataSource` with the Bearer header, range
-  requests): resume position (prefs `pc_player`), marks the episode watched at 85 % (≥1 min videos) through
+  requests): resume = the newer of the phone's stop (prefs `pc_player`) and the PC's (`/api/position`, asked
+  before playing, 3 s max); sends its position to the PC every 15 s while playing and on stop (`final`), marks the episode watched at 85 % (≥1 min videos) through
   `repository.updateUserState` → AniList sync.
 - Notifications (`data/notify/`): channels "Downloaded on the PC" / "New episodes"; `BackgroundCheckWorker`
   (WorkManager, every 30 min, network) refreshes the PC; at the first check after 08:00 and 20:00 (`AiringChecker.SLOTS`, user's choice) `AiringChecker` (AniList `airingSchedules` for
@@ -89,6 +90,11 @@ port 9615, switched on in its Settings → Phone, QR code). Away from home: **Ta
   app resume. Tapping opens `animetracker://anime/<id>` (nav deep link to Details). POST_NOTIFICATIONS asked
   once at first start; Settings shows "Allow notifications" if off.
 - Cleartext HTTP allowed (`res/xml/network_security_config.xml`) because PC addresses are only known at run time.
+- Background work only when needed (user's choice): new episodes = ONE check per announcement, alarm at 08:00 /
+  20:00 (`AiringAlarmReceiver` -> `AiringWorker`; exact if the user allowed "Alarms & reminders", else Android may
+  run it up to ~1 h later; re-set after reboot); the PC = `PcRequestsWorker` every 30 min ONLY while asked-for
+  episodes are pending (`onPending`). Requests made while the PC is off/asleep are queued (`Requested.sent=false`,
+  episode 0 = whole season) and sent at the first successful contact.
 - Emulator e2e (2026-11-24, fake PC on 10.0.2.2:19617): pairing link cold/warm start, ⬇ marks, Download on PC,
   Play from PC streaming all worked. **Not yet installed on the real phone / tried with Tailscale.**
 

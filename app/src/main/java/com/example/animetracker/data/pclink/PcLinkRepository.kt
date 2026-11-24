@@ -247,6 +247,19 @@ class PcLinkRepository(
             "The PC isn't reachable now (off or asleep?). $what will be sent to it as soon as it's on.", queued = true)
     }
 
+    /** Where the episode was stopped on the PC (its player, VLC & co., or this phone earlier); null = no answer. */
+    suspend fun position(aniListId: Int, episode: Int): PcPosition? =
+        runCatching { withPc { b, t -> api.position(b, t, aniListId, episode) } }.getOrNull()
+
+    /** Tell the PC where the phone's player is (fire and forget; [final] = stopped, the PC saves it). */
+    fun sendPosition(aniListId: Int, episode: Int, posMs: Long, durMs: Long, final: Boolean) {
+        scope.launch {
+            runCatching {
+                withPc { b, t -> api.setPosition(b, t, aniListId, episode, posMs / 1000.0, durMs / 1000.0, final) }
+            }
+        }
+    }
+
     /** Address for playing an episode from the PC (send the code as `Authorization: Bearer`). */
     fun fileUrl(aniListId: Int, episode: Int): String? {
         val s = _state.value

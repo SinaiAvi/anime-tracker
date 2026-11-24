@@ -287,6 +287,11 @@ class PcLinkTest {
         assertTrue(PcPlayerActivity.isWatched(20 * 60_000L, 23 * 60_000L))
         assertFalse(PcPlayerActivity.isWatched(10 * 60_000L, 23 * 60_000L))
         assertFalse(PcPlayerActivity.isWatched(50_000L, 55_000L))   // short clip
+        // resume: the newer stop wins (phone stopped at 0:11 at t=2000 s; PC at 8:00 at t=3000 s)
+        assertEquals(480_000L, PcPlayerActivity.startAt(11_000L, 2_000_000L, 480.0, 3_000L))
+        assertEquals(11_000L, PcPlayerActivity.startAt(11_000L, 4_000_000L, 480.0, 3_000L))
+        assertEquals(11_000L, PcPlayerActivity.startAt(11_000L, 2_000_000L, null, null))       // PC off
+        assertEquals(0L, PcPlayerActivity.startAt(11_000L, 2_000_000L, 1300.0, 3_000L, pcWatched = true))
     }
 
     @Test
