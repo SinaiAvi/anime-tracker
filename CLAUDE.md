@@ -106,6 +106,8 @@ PC JSON as the PC sends it, ZXing decodes the PC's own QR (`src/test/resources/p
 finished-download notifications, airing parse).
 
 ## Ideas / not done yet (phone)
+**Planned next (detailed plan): `NEXT_STEPS.md`** — exact aniplus links via the PC, save to phone (offline),
+"on PC" counts on My List, same season labels as the PC, player next-episode + skip intro.
 - Built-in phone player for aniplus with auto "watched" at 85% (WebView + JS video hook). Not started.
 - Port exact aniplus episode links (show page parsing) from the PC.
 - Stats, scores/notes, widget, seasonal charts.
