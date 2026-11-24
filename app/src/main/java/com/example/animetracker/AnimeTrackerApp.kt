@@ -3,6 +3,12 @@ package com.example.animetracker
 import android.app.Application
 import com.example.animetracker.data.database.AnimeDatabase
 import com.example.animetracker.data.network.AniListApi
+import com.example.animetracker.data.notify.AiringChecker
+import com.example.animetracker.data.notify.BackgroundChecks
+import com.example.animetracker.data.notify.Notifier
+import com.example.animetracker.data.pclink.HttpPcApi
+import com.example.animetracker.data.pclink.PcLinkRepository
+import com.example.animetracker.data.pclink.PcLinkStore
 import com.example.animetracker.data.repository.AnimeRepositoryImpl
 import com.example.animetracker.data.sync.AuthStore
 import com.example.animetracker.data.sync.RetrofitAniListSyncApi
@@ -10,6 +16,7 @@ import com.example.animetracker.data.sync.SyncManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 
 /** App-wide singletons (one database, one API client, one sync manager for all screens). */
 class AppContainer(app: Application) {
@@ -26,8 +33,16 @@ class AppContainer(app: Application) {
         scope = appScope
     )
 
+    /** The PC app (Video Capture) as this phone's server: downloaded marks, Download on PC, Play from PC. */
+    val pcLinkStore = PcLinkStore(app)
+    val pcLink = PcLinkRepository(pcLinkStore, HttpPcApi(), appScope)
+    val airing = AiringChecker()
+
     init {
         repository.onUserStateChanged = { syncManager.requestUpload() }
+        pcLink.onFinished = { done ->
+            if (pcLinkStore.notifyDownloads.first()) Notifier.pcDownloaded(app, done)
+        }
     }
 }
 
@@ -38,5 +53,7 @@ class AnimeTrackerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        Notifier.createChannels(this)
+        BackgroundChecks.schedule(this)
     }
 }

@@ -5,6 +5,9 @@ object Routes {
     const val MY_LIST = "mylist"
     const val DETAILS = "details/{aniListId}"
     const val HISTORY = "history"
+    const val SETTINGS = "settings"
+    /** Notifications open a show: animetracker://anime/<id> */
+    const val DETAILS_DEEP_LINK = "animetracker://anime/{aniListId}"
 
     fun buildDetailsRoute(aniListId: Int): String {
         return "details/$aniListId"

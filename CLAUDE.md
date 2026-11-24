@@ -42,7 +42,7 @@ user's AniList list). Trakt (non-anime) is PC-only by the user's choice ("the ph
 
 ## Architecture
 - `AnimeTrackerApp` → `AppContainer`: one DB, one Retrofit `AniListApi`, `AnimeRepositoryImpl`, `AuthStore`,
-  `SyncManager`. Single `AnimeViewModel` for all screens (Discover, My List, Details, History).
+  `SyncManager`. Single `AnimeViewModel` for all screens (Discover, My List, Details, History, Settings). Also `pcLinkStore`, `pcLink`, `airing` (PC link).
 - **Room DB v4** (`AnimeDatabase`): `saved_anime` (+ sync columns `remoteEntryId`, `pendingSync`,
   `localUpdatedAt`) and `franchise_node` (cached AniList relation graph). Migrations 2→3→4; schemas exported
   in `app/schemas`. **Never** use destructive migration; every schema change needs a Migration.
@@ -65,16 +65,44 @@ user's AniList list). Trakt (non-anime) is PC-only by the user's choice ("the ph
 - aniplus links on the phone (`AniPlusWatchProvider`) are still the old guessy ones (Hebrew title table +
   search URL + a few hard-coded ids). The PC has the exact method (see Video Capture notes) — port it later.
 
+
+## PC link (Video Capture = this phone's server, built 2026-11-24)
+No cloud DB (user refuses paid ones): the PC app serves a small authenticated API (`app/phone_link.py` there,
+port 9615, switched on in its Settings → Phone, QR code). Away from home: **Tailscale** (free; PC's 100.x address).
+- `data/pclink/`: `PcLinkConfig` (parses `animetracker://pc-link?n=&p=&h=<ips,comma>&t=<code>`, or typed in),
+  `PcLinkStore` (DataStore `pc_link`, excluded from backups: link, last working host, asked-for episodes,
+  notification switches, airing-check time), `HttpPcApi` (OkHttp + org.json, Bearer code, 3 s connect timeout),
+  `PcLinkRepository` (state flow: downloaded map, busy, requested; tries the last host, then all addresses in
+  parallel; polls every 60 s while the app is open, 15 s while something asked is pending; asked episodes that
+  appear on the PC → `onFinished` → notification; asked > 3 days and not busy → dropped).
+- Pairing: Settings tab (bottom nav) → Scan QR code (Google code scanner, `play-services-code-scanner`, no camera
+  permission) or the phone camera opens the link (intent filter `animetracker://pc-link` on `MainActivity`), or
+  "Type it in". Unreachable-but-not-refused links are still saved (works once home).
+- Details screen: "On your PC" section (`ui/components/PcEpisodesSection.kt`): episode boxes ⬇ (on PC → Play from
+  PC), … (line/Chrome/downloading), tap → Download on PC; "Download the whole season on PC" (`season: true`).
+- `player/PcPlayerActivity` (Media3 ExoPlayer 1.10.1, `DefaultHttpDataSource` with the Bearer header, range
+  requests): resume position (prefs `pc_player`), marks the episode watched at 85 % (≥1 min videos) through
+  `repository.updateUserState` → AniList sync.
+- Notifications (`data/notify/`): channels "Downloaded on the PC" / "New episodes"; `BackgroundCheckWorker`
+  (WorkManager, every 30 min, network) refreshes the PC + `AiringChecker` (AniList `airingSchedules` for
+  Watching shows between the last check and now, max 2 days back, first run starts from now). Also checked on
+  app resume. Tapping opens `animetracker://anime/<id>` (nav deep link to Details). POST_NOTIFICATIONS asked
+  once at first start; Settings shows "Allow notifications" if off.
+- Cleartext HTTP allowed (`res/xml/network_security_config.xml`) because PC addresses are only known at run time.
+- Emulator e2e (2026-11-24, fake PC on 10.0.2.2:19617): pairing link cold/warm start, ⬇ marks, Download on PC,
+  Play from PC streaming all worked. **Not yet installed on the real phone / tried with Tailscale.**
+
 ## Tests
 `$G :app:testDebugUnitTest` — `SyncManagerTest` (8, Robolectric + in-memory Room + fake AniList) and
-`FranchiseResolverTest` (3, same cases as the PC's `tests/test_franchise.py`).
+`FranchiseResolverTest` (3, same cases as the PC's `tests/test_franchise.py`), `PcLinkTest` (8: link parsing,
+PC JSON as the PC sends it, ZXing decodes the PC's own QR (`src/test/resources/pc_link_qr.txt`, regenerate with
+`VC_QR_FIXTURE=<path> python tests\test_phone.py` on the PC), host fallback home↔Tailscale, wrong code,
+finished-download notifications, airing parse).
 
 ## Ideas / not done yet (phone)
-- "Download on PC" button + downloaded ✓ marks on the phone → needs a small cloud DB (planned: Firebase or
-  similar; AniList can't store it). Not started.
 - Built-in phone player for aniplus with auto "watched" at 85% (WebView + JS video hook). Not started.
 - Port exact aniplus episode links (show page parsing) from the PC.
-- Notifications for new episodes (AniList `nextAiringEpisode`), stats, scores/notes, widget, seasonal charts.
+- Stats, scores/notes, widget, seasonal charts.
 - Details screen "sister seasons" still use the old `getAnimeWithRelations` BFS (title-filtered); switch it to
   `FranchiseResolver` data.
 - Release build: no release keystore; `isMinifyEnabled=false`.

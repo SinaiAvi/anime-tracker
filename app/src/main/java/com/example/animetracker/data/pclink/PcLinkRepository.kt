@@ -1,0 +1,228 @@
+package com.example.animetracker.data.pclink
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+data class PcLinkState(
+    val config: PcLinkConfig? = null,
+    /** The address that answered last (home network or Tailscale). */
+    val host: String? = null,
+    val connected: Boolean = false,
+    val checking: Boolean = false,
+    val error: String? = null,
+    val downloaded: Map<Int, Map<Int, PcEpisodeFile>> = emptyMap(),
+    val busy: Map<Pair<Int, Int>, PcBusy> = emptyMap(),
+    /** Asked for from this phone, not on the PC yet. */
+    val requested: Set<Pair<Int, Int>> = emptySet(),
+    val status: PcStatus? = null,
+    val updatedAt: Long = 0L
+) {
+    val linked: Boolean get() = config != null
+
+    fun onPc(aniListId: Int): Map<Int, PcEpisodeFile> = downloaded[aniListId].orEmpty()
+}
+
+/**
+ * The phone's view of the PC: which episodes are downloaded there, what it is working on, and asking it to
+ * download. Nothing runs on the PC on its own - the phone asks (every minute while the app is open, more
+ * often while something it asked for is pending; every ~30 min in the background via WorkManager).
+ */
+class PcLinkRepository(
+    private val store: PcLinkStore,
+    private val api: PcApi,
+    private val scope: CoroutineScope,
+    private val now: () -> Long = { System.currentTimeMillis() },
+    /** Episodes the phone asked for that are now on the PC (-> "downloaded" notification). */
+    var onFinished: suspend (List<Requested>) -> Unit = {}
+) {
+    private val _state = MutableStateFlow(PcLinkState())
+    val state: StateFlow<PcLinkState> = _state.asStateFlow()
+    private val mutex = Mutex()
+    private var poller: Job? = null
+
+    init {
+        scope.launch {
+            store.config.collect { cfg ->
+                _state.update { if (it.config == cfg) it else PcLinkState(config = cfg) }
+                if (cfg != null) refresh()
+            }
+        }
+    }
+
+    /** Links this phone to the PC (after scanning its QR code): checks it answers, then saves it. */
+    suspend fun pair(config: PcLinkConfig): Result<String> {
+        val found = findHost(config, null)
+        val err = found.exceptionOrNull()
+        if (err != null) {
+            // not reachable from here (e.g. away from home without Tailscale): keep it, it works once home
+            if (!(err is PcLinkException && err.unauthorized)) store.save(config)
+            return Result.failure(err)
+        }
+        return found.map { (host, name) ->
+            val named = if (config.name == "PC" || config.name.isBlank()) config.copy(name = name) else config
+            store.save(named)
+            store.setLastHost(host)
+            _state.update { PcLinkState(config = named, host = host, connected = true) }
+            refresh()
+            named.name
+        }
+    }
+
+    suspend fun unlink() {
+        store.save(null)
+        store.setRequested(emptyList())
+        _state.value = PcLinkState()
+    }
+
+    /** Tries the last working address first, then all the others at once; first to answer wins. */
+    private suspend fun findHost(config: PcLinkConfig, preferred: String?): Result<Pair<String, String>> {
+        var lastError: Exception? = null
+        if (preferred != null && preferred in config.hosts) {
+            try {
+                return Result.success(preferred to api.hello(config.baseUrl(preferred), config.token))
+            } catch (e: PcLinkException) {
+                if (e.unauthorized) return Result.failure(e)
+                lastError = e
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        val others = config.hosts.filter { it != preferred }
+        if (others.isEmpty()) return Result.failure(lastError ?: PcLinkException("No PC address"))
+        return coroutineScope {
+            val tries = others.map { h ->
+                async {
+                    try { Result.success(h to api.hello(config.baseUrl(h), config.token)) }
+                    catch (e: Exception) { Result.failure<Pair<String, String>>(e) }
+                }
+            }
+            val pending = tries.toMutableList()
+            var failure: Throwable? = lastError
+            while (pending.isNotEmpty()) {
+                val (d, r) = select { pending.forEach { d -> d.onAwait { d to it } } }
+                pending.remove(d)
+                if (r.isSuccess) {
+                    pending.forEach { it.cancel() }
+                    return@coroutineScope r
+                }
+                val e = r.exceptionOrNull()
+                if (failure == null || (e is PcLinkException && e.unauthorized)) failure = e
+            }
+            Result.failure(failure ?: PcLinkException("PC not reachable"))
+        }
+    }
+
+    private suspend fun <T> withPc(block: suspend (base: String, token: String) -> T): T {
+        val cfg = store.currentConfig() ?: throw PcLinkException("Not linked to a PC")
+        val preferred = _state.value.host ?: store.lastHost()
+        if (preferred != null && preferred in cfg.hosts) {
+            try {
+                return block(cfg.baseUrl(preferred), cfg.token)
+            } catch (e: PcLinkException) {
+                if (e.unauthorized) throw e
+            } catch (e: java.io.IOException) {
+                // address changed (left home): look again below
+            }
+        }
+        val (host, _) = findHost(cfg, null).getOrElse { throw unreachable(it, cfg) }
+        store.setLastHost(host)
+        _state.update { it.copy(host = host) }
+        return block(cfg.baseUrl(host), cfg.token)
+    }
+
+    private fun unreachable(e: Throwable, cfg: PcLinkConfig): Throwable =
+        if (e is PcLinkException && e.unauthorized) e else PcLinkException(
+            "Can't reach ${cfg.name}. Is the PC on with Video Capture running" +
+                (if (cfg.hosts.any { PcLinkConfig.isTailscale(it) }) " (and Tailscale on, when away from home)?"
+                 else "? Away from home you need Tailscale - see Settings.")
+        )
+
+    /** Asks the PC what's downloaded / in progress. Returns false when it can't be reached. */
+    suspend fun refresh(withStatus: Boolean = false): Boolean = mutex.withLock {
+        if (store.currentConfig() == null) return false
+        _state.update { it.copy(checking = true) }
+        return try {
+            val d = withPc { base, token -> api.downloaded(base, token) }
+            val status = if (withStatus) runCatching { withPc { b, t -> api.status(b, t) } }.getOrNull() else null
+            val finished = settleRequests(d)
+            val req = store.requested()
+            _state.update {
+                it.copy(connected = true, checking = false, error = null, downloaded = d.shows,
+                    busy = d.busy.associateBy { b -> b.aniListId to b.episode },
+                    requested = req.map { r -> r.aniListId to r.episode }.toSet(),
+                    status = status ?: it.status, updatedAt = now())
+            }
+            if (finished.isNotEmpty()) onFinished(finished)
+            true
+        } catch (e: Exception) {
+            _state.update { it.copy(connected = false, checking = false, error = e.message ?: "PC not reachable") }
+            false
+        }
+    }
+
+    /** Drops asked-for episodes that are on the PC now (returned, to notify) or were asked > 3 days ago. */
+    internal suspend fun settleRequests(d: PcDownloaded): List<Requested> {
+        val req = store.requested()
+        if (req.isEmpty()) return emptyList()
+        val done = req.filter { d.shows[it.aniListId]?.containsKey(it.episode) == true }
+        val busy = d.busy.map { it.aniListId to it.episode }.toSet()
+        val keep = req.filter { it !in done && (now() - it.at < 3 * 86_400_000L || (it.aniListId to it.episode) in busy) }
+        if (keep.size != req.size) store.setRequested(keep)
+        return done
+    }
+
+    /** "Download on PC": one episode, several, or the whole season (the PC skips what it has / isn't out). */
+    suspend fun requestDownload(aniListId: Int, title: String, episodes: List<Int>, season: Boolean = false):
+        Result<PcDownloadResult> = runCatching {
+        val r = withPc { b, t -> api.download(b, t, aniListId, episodes, season, title) }
+        if (!r.ok) throw PcLinkException(r.message.ifBlank { "The PC couldn't add it" })
+        val wanted = (r.asked + r.waiting).distinct()
+        if (wanted.isNotEmpty()) {
+            val old = store.requested()
+            val add = wanted.filter { ep -> old.none { it.aniListId == aniListId && it.episode == ep } }
+                .map { Requested(aniListId, it, title, now()) }
+            store.setRequested(old + add)
+        }
+        refresh()
+        r
+    }
+
+    /** Address for playing an episode from the PC (send the code as `Authorization: Bearer`). */
+    fun fileUrl(aniListId: Int, episode: Int): String? {
+        val s = _state.value
+        val cfg = s.config ?: return null
+        val host = s.host ?: cfg.hosts.firstOrNull() ?: return null
+        return "${cfg.baseUrl(host)}/api/file/$aniListId/$episode"
+    }
+
+    fun token(): String? = _state.value.config?.token
+
+    /** While the app is open: every minute, every 15 s while something asked for is pending. */
+    fun startPolling() {
+        if (poller?.isActive == true) return
+        poller = scope.launch {
+            while (isActive) {
+                if (store.currentConfig() != null) refresh(withStatus = true)
+                val s = _state.value
+                delay(if (s.requested.isNotEmpty() || s.busy.isNotEmpty()) 15_000L else 60_000L)
+            }
+        }
+    }
+
+    fun stopPolling() {
+        poller?.cancel()
+        poller = null
+    }
+}

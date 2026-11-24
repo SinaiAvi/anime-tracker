@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The PC app (Video Capture) is reached over plain HTTP on the home network / Tailscale (its addresses are
+     only known at run time, so cleartext can't be limited to them). Every PC request carries the pairing code;
+     AniList and everything else still use HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -58,6 +58,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.animetracker.domain.model.Anime
 import com.example.animetracker.domain.model.WatchStatus
+import com.example.animetracker.ui.components.PcEpisodesSection
 import com.example.animetracker.ui.components.SeasonSelector
 import com.example.animetracker.ui.components.StatusDropdown
 import com.example.animetracker.ui.components.WatchLinkSection
@@ -82,6 +83,8 @@ fun AnimeDetailsScreen(
     val sisterSeasons by viewModel.sisterSeasons.collectAsState()
     val isLoading by viewModel.isDetailsLoading.collectAsState()
     val potentialLink by viewModel.potentialWatchLink.collectAsState()
+    val pcState by viewModel.pcState.collectAsState()
+    val pcBusy by viewModel.pcBusy.collectAsState()
 
     if (isLoading) {
         Box(
@@ -177,6 +180,21 @@ fun AnimeDetailsScreen(
                                 viewModel.setProgress(currentAnime, watched, status)
                                 showProgressDialog = false
                             }
+                        )
+                    }
+
+                    // Episodes on the PC (Video Capture): ⬇ marks, Download on PC, Play from PC
+                    if (pcState.linked) {
+                        Spacer(modifier = Modifier.height(20.dp))
+                        PcEpisodesSection(
+                            anime = currentAnime,
+                            state = pcState,
+                            busy = pcBusy,
+                            onPlay = { ep ->
+                                viewModel.pcPlayIntent(context, currentAnime, ep)?.let { context.startActivity(it) }
+                            },
+                            onDownload = { eps, season -> viewModel.downloadOnPc(currentAnime, eps, season) },
+                            onRetry = { viewModel.refreshPc() }
                         )
                     }
 

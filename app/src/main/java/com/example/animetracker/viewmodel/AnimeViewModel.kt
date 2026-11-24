@@ -9,6 +9,10 @@ import com.example.animetracker.AnimeTrackerApp
 import com.example.animetracker.data.franchise.FranchiseItem
 import com.example.animetracker.data.franchise.FranchiseNode
 import com.example.animetracker.data.franchise.FranchiseResolver
+import com.example.animetracker.data.notify.BackgroundChecks
+import com.example.animetracker.data.pclink.PcLinkConfig
+import com.example.animetracker.data.pclink.PcLinkState
+import com.example.animetracker.player.PcPlayerActivity
 import com.example.animetracker.data.repository.AnimeRepository
 import com.example.animetracker.data.sync.AniListAccount
 import com.example.animetracker.data.sync.AuthStore
@@ -87,6 +91,113 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
         if (account.value != null && System.currentTimeMillis() - lastSyncAt.value > 2 * 60_000) {
             syncManager.syncInBackground()
         }
+        pcLink.startPolling()
+        viewModelScope.launch { runCatching { BackgroundChecks.checkAiring(getApplication()) } }
+    }
+
+    fun onAppPaused() {
+        pcLink.stopPolling()
+    }
+
+    // ---------------- PC link (Video Capture on the PC is this phone's server) ----------------
+
+    private val pcLink = container.pcLink
+    private val pcLinkStore = container.pcLinkStore
+
+    val pcState: StateFlow<PcLinkState> = pcLink.state
+
+    val notifyDownloads: StateFlow<Boolean> = pcLinkStore.notifyDownloads
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val notifyEpisodes: StateFlow<Boolean> = pcLinkStore.notifyEpisodes
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    private val _pcBusy = MutableStateFlow(false)
+    /** Pairing / asking the PC right now (buttons show progress). */
+    val pcBusy: StateFlow<Boolean> = _pcBusy.asStateFlow()
+
+    /** animetracker://pc-link?... from the PC's QR code (phone camera or in-app scanner). */
+    fun handlePcLinkUri(uri: Uri?): Boolean {
+        if (uri?.scheme != PcLinkConfig.SCHEME || uri.host != PcLinkConfig.HOST) return false
+        val cfg = PcLinkConfig.parse(uri.toString())
+        if (cfg == null) {
+            _userMessage.value = "That QR code isn't a complete PC link - show it again in the PC's Settings → Phone."
+            return true
+        }
+        pairPc(cfg)
+        return true
+    }
+
+    fun pairPcFromText(text: String?) {
+        val cfg = PcLinkConfig.parse(text)
+        if (cfg == null) {
+            _userMessage.value = "That isn't the PC's code. In Video Capture open Settings → Phone and scan the QR code there."
+            return
+        }
+        pairPc(cfg)
+    }
+
+    fun pairPc(cfg: PcLinkConfig) {
+        viewModelScope.launch {
+            _pcBusy.value = true
+            pcLink.pair(cfg)
+                .onSuccess { _userMessage.value = "Linked to $it. Episodes on the PC now show ⬇." }
+                .onFailure {
+                    _userMessage.value = if (it is com.example.animetracker.data.pclink.PcLinkException && it.unauthorized)
+                        it.message else "Saved, but the PC didn't answer from here: ${it.message}"
+                }
+            _pcBusy.value = false
+        }
+    }
+
+    fun unlinkPc() {
+        viewModelScope.launch {
+            pcLink.unlink()
+            _userMessage.value = "This phone is no longer linked to the PC."
+        }
+    }
+
+    fun refreshPc() {
+        viewModelScope.launch {
+            _pcBusy.value = true
+            pcLink.refresh(withStatus = true)
+            _pcBusy.value = false
+        }
+    }
+
+    /** "Download on PC": [episodes] of [anime], or its whole season. */
+    fun downloadOnPc(anime: Anime, episodes: List<Int>, season: Boolean = false) {
+        viewModelScope.launch {
+            _pcBusy.value = true
+            pcLink.requestDownload(anime.aniListId, anime.displayTitle, episodes, season)
+                .onSuccess { _userMessage.value = it.message + if (it.asked.isNotEmpty()) " You'll get a notification when it's ready." else "" }
+                .onFailure { _userMessage.value = it.message ?: "The PC didn't answer." }
+            _pcBusy.value = false
+        }
+    }
+
+    /** Intent for "Play from PC", or null (with a message) when it can't be played now. */
+    fun pcPlayIntent(context: android.content.Context, anime: Anime, episode: Int): android.content.Intent? {
+        val url = pcLink.fileUrl(anime.aniListId, episode)
+        val token = pcLink.token()
+        if (url == null || token == null) {
+            _userMessage.value = "Link the PC first (Settings → PC link)."
+            return null
+        }
+        return PcPlayerActivity.intent(context, url, token, anime.aniListId, episode, anime.displayTitle)
+    }
+
+    fun setNotifyDownloads(on: Boolean) {
+        viewModelScope.launch { pcLinkStore.setNotifyDownloads(on) }
+    }
+
+    fun setNotifyEpisodes(on: Boolean) {
+        viewModelScope.launch { pcLinkStore.setNotifyEpisodes(on) }
+    }
+
+    suspend fun shouldAskNotificationPermission(): Boolean = !pcLinkStore.askedNotificationPermission()
+
+    fun notificationPermissionAsked() {
+        viewModelScope.launch { pcLinkStore.setAskedNotificationPermission() }
     }
 
     fun signOut() {

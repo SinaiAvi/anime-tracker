@@ -6,7 +6,11 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
@@ -15,6 +19,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -40,8 +45,12 @@ import com.example.animetracker.viewmodel.AnimeViewModel
 import com.example.ui.theme.MyApplicationTheme
 
 class MainActivity : ComponentActivity() {
-    // Debug trigger comment
     private val viewModel: AnimeViewModel by viewModels()
+
+    /** Intents that arrive while running (notification -> show page) for the nav controller. */
+    private val newIntents = MutableStateFlow<Intent?>(null)
+
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,7 +59,20 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         // Opened by the AniList sign-in redirect (cold start)
-        if (savedInstanceState == null) viewModel.handleAuthRedirect(intent?.data)
+        if (savedInstanceState == null) {
+            viewModel.handleAuthRedirect(intent?.data)
+            viewModel.handlePcLinkUri(intent?.data)   // the PC's QR code, opened with the phone camera
+        }
+
+        // "Downloaded on your PC" / "New episode" notifications need permission (Android 13+); asked once
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            lifecycleScope.launch {
+                if (viewModel.shouldAskNotificationPermission()) {
+                    viewModel.notificationPermissionAsked()
+                    askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
 
         setContent {
             MyApplicationTheme {
@@ -59,6 +81,13 @@ class MainActivity : ComponentActivity() {
                     val navController = rememberNavController()
                     val context = LocalContext.current
                     val userMessage by viewModel.userMessage.collectAsState()
+                    val pendingIntent by newIntents.collectAsState()
+                    LaunchedEffect(pendingIntent) {
+                        pendingIntent?.let {
+                            navController.handleDeepLink(it)
+                            newIntents.value = null
+                        }
+                    }
                     LaunchedEffect(userMessage) {
                         userMessage?.let {
                             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
@@ -72,7 +101,7 @@ class MainActivity : ComponentActivity() {
                             val currentRoute = navBackStackEntry?.destination?.route
 
                             // Display bottom selector navigation row only on root pages
-                            val showBottomBar = currentRoute in listOf(Routes.HOME, Routes.MY_LIST)
+                            val showBottomBar = currentRoute in listOf(Routes.HOME, Routes.MY_LIST, Routes.SETTINGS)
 
                             if (showBottomBar) {
                                 NavigationBar(
@@ -123,6 +152,27 @@ class MainActivity : ComponentActivity() {
                                         label = { Text("My List") },
                                         modifier = Modifier.testTag("nav_item_mylist")
                                     )
+
+                                    NavigationBarItem(
+                                        selected = currentRoute == Routes.SETTINGS,
+                                        onClick = {
+                                            navController.navigate(Routes.SETTINGS) {
+                                                popUpTo(navController.graph.findStartDestination().id) {
+                                                    saveState = true
+                                                }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Settings,
+                                                contentDescription = "Settings"
+                                            )
+                                        },
+                                        label = { Text("Settings") },
+                                        modifier = Modifier.testTag("nav_item_settings")
+                                    )
                                 }
                             }
                         },
@@ -142,11 +192,19 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // Returning from the AniList sign-in page while the app is running
-        viewModel.handleAuthRedirect(intent.data)
+        if (viewModel.handleAuthRedirect(intent.data)) return
+        if (viewModel.handlePcLinkUri(intent.data)) return
+        setIntent(intent)
+        newIntents.value = intent   // animetracker://anime/<id> from a notification
     }
 
     override fun onResume() {
         super.onResume()
         viewModel.onAppResumed()
+    }
+
+    override fun onPause() {
+        viewModel.onAppPaused()
+        super.onPause()
     }
 }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Back up the list (database), never the AniList sign-in token. Used on Android 11 and older. -->
+<!-- Back up the list (database), never the AniList sign-in token or the PC pairing code. Used on Android 11 and older. -->
 <full-backup-content>
     <exclude domain="file" path="datastore/anilist_auth.preferences_pb" />
+    <exclude domain="file" path="datastore/pc_link.preferences_pb" />
 </full-backup-content>

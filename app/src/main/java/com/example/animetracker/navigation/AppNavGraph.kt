@@ -7,10 +7,12 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import androidx.navigation.navDeepLink
 import com.example.animetracker.ui.screens.AnimeDetailsScreen
 import com.example.animetracker.ui.screens.HistoryScreen
 import com.example.animetracker.ui.screens.HomeScreen
 import com.example.animetracker.ui.screens.MyListScreen
+import com.example.animetracker.ui.screens.SettingsScreen
 import com.example.animetracker.viewmodel.AnimeViewModel
 
 @Composable
@@ -43,6 +45,10 @@ fun AppNavGraph(
             )
         }
 
+        composable(Routes.SETTINGS) {
+            SettingsScreen(viewModel = viewModel)
+        }
+
         composable(Routes.HISTORY) {
             HistoryScreen(
                 viewModel = viewModel,
@@ -59,7 +65,8 @@ fun AppNavGraph(
                 navArgument("aniListId") {
                     type = NavType.IntType
                 }
-            )
+            ),
+            deepLinks = listOf(navDeepLink { uriPattern = Routes.DETAILS_DEEP_LINK })
         ) { backStackEntry ->
             val aniListId = backStackEntry.arguments?.getInt("aniListId") ?: 0
             AnimeDetailsScreen(
