@@ -208,6 +208,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     private val offline = container.offline
     val offlineSaved = offline.saved
     val offlineCopying = offline.copying
+    val offlineError = offline.lastError
 
     fun saveToPhone(context: android.content.Context, anime: Anime, episodes: List<Int>) {
         val files = pcState.value.downloaded[anime.aniListId].orEmpty()

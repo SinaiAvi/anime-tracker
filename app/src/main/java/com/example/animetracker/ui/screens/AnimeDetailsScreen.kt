@@ -87,6 +87,8 @@ fun AnimeDetailsScreen(
     val pcBusy by viewModel.pcBusy.collectAsState()
     val offlineSaved by viewModel.offlineSaved.collectAsState()
     val offlineCopying by viewModel.offlineCopying.collectAsState()
+    val offlineError by viewModel.offlineError.collectAsState()
+    LaunchedEffect(offlineError) { offlineError?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
 
     if (isLoading) {
         Box(

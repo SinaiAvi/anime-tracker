@@ -43,6 +43,9 @@ class OfflineStore(private val dir: File) {
     private val _copying = MutableStateFlow<Map<Pair<Int, Int>, Copying>>(emptyMap())
     val copying: StateFlow<Map<Pair<Int, Int>, Copying>> = _copying.asStateFlow()
 
+    /** Why the last copy failed (shown in the app), null = fine. */
+    val lastError = MutableStateFlow<String?>(null)
+
     init { refresh() }
 
     fun refresh() {
@@ -93,7 +96,7 @@ class OfflineStore(private val dir: File) {
                 .setInputData(workDataOf("id" to id, "ep" to ep, "title" to title, "ext" to ext))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork("offline-$id-$ep", ExistingWorkPolicy.KEEP, req)
+            WorkManager.getInstance(context).enqueueUniqueWork("offline-$id-$ep", ExistingWorkPolicy.REPLACE, req)   // a press restarts a waiting retry (resumes)
         }
 
         fun cancel(context: Context, id: Int, ep: Int) {
@@ -128,6 +131,8 @@ class OfflineCopyWorker(context: Context, params: WorkerParameters) : CoroutineW
         val token = c.pcLink.token() ?: return Result.failure()
         val part = store.partFile(id, ep, ext)
         val label = "$title - episode $ep"
+        android.util.Log.i("OfflineCopy", "saving $id/$ep from $url (attempt $runAttemptCount)")
+        store.lastError.value = null
         setForegroundSafe(label, "Saving to the phone…", 0, 0)
         return try {
             withContext(Dispatchers.IO) {
@@ -165,8 +170,10 @@ class OfflineCopyWorker(context: Context, params: WorkerParameters) : CoroutineW
             store.refresh()
             Notifier.offlineSaved(applicationContext, id, label)
             Result.success()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            android.util.Log.w("OfflineCopy", "saving $id/$ep failed (attempt $runAttemptCount)", e)
             store.setCopying(id, ep, null)
+            store.lastError.value = "Couldn't save episode $ep: ${e.javaClass.simpleName} ${e.message ?: ""}".trim()
             if (isStopped) Result.failure() else if (runAttemptCount < 5) Result.retry() else Result.failure()
         }
     }
