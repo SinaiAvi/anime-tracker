@@ -138,12 +138,13 @@ class PcPlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val url = intent.getStringExtra(URL)
+        val firstUrl = intent.getStringExtra(URL)
         val token = intent.getStringExtra(TOKEN)
-        if (url == null || token == null) {
+        if (firstUrl == null || token == null) {
             finish()
             return
         }
+        var url: String = firstUrl
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -192,6 +193,16 @@ class PcPlayerActivity : ComponentActivity() {
         p.setMediaItem(MediaItem.Builder().setUri(url).setMediaId(key).build())
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                if (url.startsWith("http") && "original=1" !in url && error.errorCode in 4001..4005) {
+                    url = url + (if ('?' in url) "&" else "?") + "original=1"   // the 4K copy is too much: the original
+                    val at = p.currentPosition
+                    p.setMediaItem(MediaItem.Builder().setUri(url).setMediaId(key).build(), at)
+                    p.prepare()
+                    p.play()
+                    Toast.makeText(this@PcPlayerActivity, "This phone can't play the 4K copy - playing the original.",
+                        Toast.LENGTH_LONG).show()
+                    return
+                }
                 Toast.makeText(this@PcPlayerActivity,
                     "Can't play from the PC: ${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase()
                         .replace('_', ' ')}. Is the PC on and reachable?", Toast.LENGTH_LONG).show()

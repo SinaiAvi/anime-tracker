@@ -52,7 +52,7 @@ class OfflineStore(private val dir: File) {
         dir.mkdirs()
         val out = mutableMapOf<Int, MutableMap<Int, File>>()
         for (f in dir.listFiles().orEmpty()) {
-            if (f.name.endsWith(".part")) continue
+            if (f.name.endsWith(".part") || f.name.endsWith(".etag")) continue
             val (id, ep) = parse(f.name) ?: continue
             out.getOrPut(id) { mutableMapOf() }[ep] = f
         }
@@ -69,7 +69,7 @@ class OfflineStore(private val dir: File) {
     }
 
     fun delete(id: Int, ep: Int) {
-        dir.listFiles().orEmpty().filter { parse(it.name.removeSuffix(".part")) == (id to ep) }.forEach { it.delete() }
+        dir.listFiles().orEmpty().filter { parse(it.name.removeSuffix(".etag").removeSuffix(".part")) == (id to ep) }.forEach { it.delete() }
         refresh()
     }
 
@@ -138,10 +138,14 @@ class OfflineCopyWorker(context: Context, params: WorkerParameters) : CoroutineW
             withContext(Dispatchers.IO) {
                 val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
                 val have = if (part.exists()) part.length() else 0L
+                val tagFile = java.io.File(part.path + ".etag")
+                val tag = if (have > 0 && tagFile.exists()) tagFile.readText() else ""
                 val req = Request.Builder().url(url).header("Authorization", "Bearer $token")
-                    .apply { if (have > 0) header("Range", "bytes=$have-") }.build()
+                    .apply { if (have > 0) header("Range", "bytes=$have-") }
+                    .apply { if (tag.isNotEmpty()) header("If-Range", tag) }.build()
                 http.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) throw java.io.IOException("PC answered ${r.code}")
+                    r.header("ETag")?.let { tagFile.writeText(it) } ?: tagFile.delete()
                     val append = r.code == 206
                     val start = if (append) have else 0L
                     val total = start + (r.body?.contentLength() ?: -1L).coerceAtLeast(0L)
@@ -166,6 +170,7 @@ class OfflineCopyWorker(context: Context, params: WorkerParameters) : CoroutineW
                 }
             }
             part.renameTo(store.finalFile(id, ep, ext))
+            java.io.File(part.path + ".etag").delete()
             store.setCopying(id, ep, null)
             store.refresh()
             Notifier.offlineSaved(applicationContext, id, label)

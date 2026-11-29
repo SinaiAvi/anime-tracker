@@ -267,12 +267,19 @@ class PcLinkRepository(
     suspend fun intro(aniListId: Int, episode: Int, lengthSec: Double): List<PcSegment> =
         runCatching { withPc { b, t -> api.intro(b, t, aniListId, episode, lengthSec) } }.getOrDefault(emptyList())
 
-    /** Address for playing an episode from the PC (send the code as `Authorization: Bearer`). */
-    fun fileUrl(aniListId: Int, episode: Int): String? {
+    /** This phone screen's best refresh rate: the PC sends its smooth 4K 144 copy to 100 Hz+ screens. */
+    var screenHz: Float = 0f
+
+    /**
+     * Address for playing an episode from the PC (send the code as `Authorization: Bearer`). The PC sends
+     * the episode's 4K copy when it has one; [original] = the episode's own file (e.g. the 4K one won't decode).
+     */
+    fun fileUrl(aniListId: Int, episode: Int, original: Boolean = false): String? {
         val s = _state.value
         val cfg = s.config ?: return null
         val host = s.host ?: cfg.hosts.firstOrNull() ?: return null
-        return "${cfg.baseUrl(host)}/api/file/$aniListId/$episode"
+        return "${cfg.baseUrl(host)}/api/file/$aniListId/$episode?hz=${screenHz.toInt()}" +
+            if (original) "&original=1" else ""
     }
 
     fun token(): String? = _state.value.config?.token

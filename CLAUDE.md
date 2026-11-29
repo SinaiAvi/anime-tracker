@@ -101,6 +101,11 @@ port 9615, switched on in its Settings → Phone, QR code). Away from home: **Ta
   `getExternalFilesDir/offline`, files `<id>_<ep>.<ext>`, `.part` while copying; `OfflineCopyWorker` foreground
   dataSync with progress notification, Range resume; player plays `file://` via `DefaultDataSource`; deleted after
   watched), season labels like the PC (Part 1, "Part 1 & 2", movies suggested via `FranchiseGroup.movies`).
+- 4K copies (2026-11-29): the PC's `/api/file` sends an episode's 4K copy when it has one
+  (`PcLinkRepository.fileUrl` adds `?hz=<screenHz>`, set in `AnimeTrackerApp` from the display's best mode;
+  ≥100 Hz → the PC's smooth 4K 144 copy). `PcPlayerActivity`: decoder errors 4001–4005 on a stream → retries
+  `&original=1` at the same spot. `OfflineCopyWorker` keeps the ETag in `<file>.part.etag` and resumes with
+  If-Range (a different file → the PC sends it whole).
 - Emulator e2e (2026-11-24, fake PC on 10.0.2.2:19617): pairing link cold/warm start, ⬇ marks, Download on PC,
   Play from PC streaming all worked. **Not yet installed on the real phone / tried with Tailscale.**
 

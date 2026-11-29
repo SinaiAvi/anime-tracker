@@ -175,7 +175,10 @@ class PcLinkTest {
         pc.up = setOf(home)                               // back home: Tailscale address no longer answers
         assertTrue(repo.refresh())
         assertEquals(home, repo.state.value.host)
-        assertEquals("http://192.168.1.20:9615/api/file/7/2", repo.fileUrl(7, 2))
+        assertEquals("http://192.168.1.20:9615/api/file/7/2?hz=0", repo.fileUrl(7, 2))
+        repo.screenHz = 120f                              // the PC sends the 4K copy that fits a 120 Hz screen
+        assertEquals("http://192.168.1.20:9615/api/file/7/2?hz=120", repo.fileUrl(7, 2))
+        assertEquals("http://192.168.1.20:9615/api/file/7/2?hz=120&original=1", repo.fileUrl(7, 2, original = true))
 
         pc.up = emptySet()                                // PC off
         assertFalse(repo.refresh())

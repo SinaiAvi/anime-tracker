@@ -57,6 +57,10 @@ class AnimeTrackerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.pcLink.screenHz = runCatching {
+            getSystemService(android.hardware.display.DisplayManager::class.java)
+                .getDisplay(android.view.Display.DEFAULT_DISPLAY).supportedModes.maxOf { it.refreshRate }
+        }.getOrDefault(0f)
         Notifier.createChannels(this)
         BackgroundChecks.schedule(this)
     }
