@@ -1,5 +1,6 @@
 package com.example.animetracker.ui.components
 
+import com.example.animetracker.ui.rememberTvField
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -313,22 +314,24 @@ fun WatchLinkEditDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                androidx.compose.material3.OutlinedTextField(
+                val tvf3 = rememberTvField()
+                androidx.compose.material3.OutlinedTextField(readOnly = tvf3.readOnly, 
                     value = watchUrl,
                     onValueChange = { watchUrl = it },
                     label = { Text("Series Watch URL") },
                     placeholder = { Text("https://aniplus.co/anime/...") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.then(tvf3.modifier).fillMaxWidth()
                 )
 
-                androidx.compose.material3.OutlinedTextField(
+                val tvf4 = rememberTvField()
+                androidx.compose.material3.OutlinedTextField(readOnly = tvf4.readOnly, 
                     value = episodeUrl,
                     onValueChange = { episodeUrl = it },
                     label = { Text("Current Episode URL") },
                     placeholder = { Text("https://aniplus.co/episode/...") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.then(tvf4.modifier).fillMaxWidth()
                 )
             }
         },

@@ -46,6 +46,7 @@ private val LightColorScheme = darkColorScheme( // Force dark theme vibe for tha
     outline = SleekOutline
 )
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun MyApplicationTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
@@ -64,5 +65,16 @@ fun MyApplicationTheme(
       else -> LightColorScheme
     }
 
-  MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
+  MaterialTheme(colorScheme = colorScheme, typography = Typography) {
+    // TV (remote control): the focused button / card / row must be obvious from the sofa - a strong highlight
+    val tv = com.example.animetracker.ui.Tv.isTv(LocalContext.current)
+    if (tv) {
+      androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.material3.LocalRippleConfiguration provides androidx.compose.material3.RippleConfiguration(
+          color = androidx.compose.ui.graphics.Color.White,
+          rippleAlpha = androidx.compose.material.ripple.RippleAlpha(
+            draggedAlpha = 0.16f, focusedAlpha = 0.38f, hoveredAlpha = 0.12f, pressedAlpha = 0.30f)),
+        content = content)
+    } else content()
+  }
 }

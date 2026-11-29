@@ -11,14 +11,17 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-data class PcEpisodeFile(val size: Long, val name: String)
+/** An episode file on the PC; [copies] = its 4K copies there (engine "fast" / "best" / "smooth" -> bytes). */
+data class PcEpisodeFile(val size: Long, val name: String, val copies: Map<String, Long> = emptyMap())
 
 /** An episode the PC is working on: "line" (waiting), "chrome" (trying servers), "downloading". */
 data class PcBusy(val aniListId: Int, val episode: Int, val state: String, val progress: Double?)
 
 data class PcDownloaded(
     val shows: Map<Int, Map<Int, PcEpisodeFile>>,
-    val busy: List<PcBusy>
+    val busy: List<PcBusy>,
+    /** The PC's "play the 4K copy when there is one" setting. */
+    val play4k: Boolean = true
 )
 
 data class PcDownloadResult(
@@ -53,6 +56,12 @@ data class PcSegment(val type: String, val start: Double, val end: Double)
 
 class PcLinkException(message: String, val unauthorized: Boolean = false) : IOException(message)
 
+/** A Video Capture PC found on this network (a TV has no camera for the QR code). */
+data class PcFound(val host: String, val port: Int, val name: String)
+
+/** A pairing request's state on the PC: waiting / denied / expired / ok (+ the pc-link, once). */
+data class PcPairState(val state: String, val link: String?)
+
 /** The PC app's phone API (Video Capture `app/phone_link.py`). */
 interface PcApi {
     suspend fun hello(base: String, token: String): String
@@ -68,6 +77,13 @@ interface PcApi {
         PcEpisodeLink("", false, "")
     suspend fun intro(base: String, token: String, aniListId: Int, episode: Int, lengthSec: Double): List<PcSegment> =
         emptyList()
+    /** No code: "is a Video Capture PC there?" -> its name, or null. Short timeout (network scan). */
+    suspend fun ping(base: String): String? = null
+    /** No code: ask the PC to link this device (the PC shows "Allow?") -> request id. */
+    suspend fun pairRequest(base: String, device: String): String = throw PcLinkException("not supported")
+    suspend fun pairState(base: String, request: String): PcPairState = PcPairState("expired", null)
+    /** The PC's AniList sign-in token (null = the PC isn't signed in). */
+    suspend fun anilistToken(base: String, token: String): String? = null
 }
 
 class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
@@ -92,6 +108,48 @@ class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
                     else -> json
                 }
             }
+        }
+
+    private val quick = client.newBuilder()
+        .connectTimeout(700, TimeUnit.MILLISECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .build()
+
+    override suspend fun ping(base: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            quick.newCall(Request.Builder().url("$base/api/ping").build()).execute().use { r ->
+                val j = JSONObject(r.body?.string().orEmpty())
+                if (r.isSuccessful && j.optString("app") == "video-capture") j.optString("name", "PC") else null
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun open(base: String, path: String, body: JSONObject? = null): Pair<Int, JSONObject> =
+        withContext(Dispatchers.IO) {
+            val b = Request.Builder().url(base + path)
+            if (body != null) b.post(body.toString().toRequestBody("application/json".toMediaType()))
+            http.newCall(b.build()).execute().use { r ->
+                r.code to (try { JSONObject(r.body?.string().orEmpty()) } catch (e: Exception) { JSONObject() })
+            }
+        }
+
+    override suspend fun pairRequest(base: String, device: String): String {
+        val (code, j) = open(base, "/api/pair", JSONObject().put("device", device))
+        if (code != 200 || j.optString("request").isBlank())
+            throw PcLinkException(j.optString("error").ifBlank { "The PC didn't take the request (error $code)." })
+        return j.optString("request")
+    }
+
+    override suspend fun pairState(base: String, request: String): PcPairState {
+        val (_, j) = open(base, "/api/pair/$request")
+        return PcPairState(j.optString("state", "expired"), j.optString("link").ifBlank { null })
+    }
+
+    override suspend fun anilistToken(base: String, token: String): String? =
+        try {
+            call(base, token, "/api/anilist").optString("token").ifBlank { null }
+        } catch (e: PcLinkException) {
+            if (e.unauthorized) throw e else null
         }
 
     override suspend fun hello(base: String, token: String): String {
@@ -149,7 +207,9 @@ class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
                 val row = mutableMapOf<Int, PcEpisodeFile>()
                 for (ep in eps.keys()) {
                     val f = eps.optJSONObject(ep) ?: continue
-                    row[ep.toIntOrNull() ?: continue] = PcEpisodeFile(f.optLong("size"), f.optString("name"))
+                    val cj = f.optJSONObject("copies")
+                    val copies = cj?.keys()?.asSequence()?.associateWith { k -> cj.optLong(k) }.orEmpty()
+                    row[ep.toIntOrNull() ?: continue] = PcEpisodeFile(f.optLong("size"), f.optString("name"), copies)
                 }
                 id.toIntOrNull()?.let { if (row.isNotEmpty()) shows[it] = row }
             }
@@ -161,7 +221,7 @@ class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
                 busy += PcBusy(o.optInt("id"), o.optInt("ep"), o.optString("state"),
                     if (o.isNull("progress")) null else o.optDouble("progress"))
             }
-            return PcDownloaded(shows, busy)
+            return PcDownloaded(shows, busy, j.optBoolean("play4k", true))
         }
 
         fun parseDownloadResult(j: JSONObject) = PcDownloadResult(

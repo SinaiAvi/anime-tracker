@@ -43,6 +43,17 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
+    // What goes on the phone / TV: release speed (not debuggable - Compose is much slower in debug builds), signed
+    // with the same key as the debug builds so it installs over them and keeps the data. `assembleHome`.
+    create("home") {
+      initWith(getByName("release"))
+      isDebuggable = false
+      isMinifyEnabled = false
+      matchingFallbacks += listOf("release")
+      if (file("${rootDir}/debug.keystore").exists()) {
+        signingConfig = signingConfigs.getByName("debugConfig")
+      }
+    }
     debug {
       // Use the project's shared debug key when present, otherwise Android Studio's default one.
       if (file("${rootDir}/debug.keystore").exists()) {
@@ -87,6 +98,8 @@ dependencies {
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
+  // the code scanner pulls Fragment 1.0; registerForActivityResult needs 1.3+ (release lint check)
+  implementation("androidx.fragment:fragment:1.5.4")
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)

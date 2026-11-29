@@ -10,6 +10,7 @@ import com.example.animetracker.data.franchise.FranchiseItem
 import com.example.animetracker.data.franchise.FranchiseNode
 import com.example.animetracker.data.franchise.FranchiseResolver
 import com.example.animetracker.data.notify.BackgroundChecks
+import com.example.animetracker.data.pclink.PcFound
 import com.example.animetracker.data.pclink.PcLinkConfig
 import com.example.animetracker.data.pclink.PcLinkState
 import com.example.animetracker.player.PcPlayerActivity
@@ -146,6 +147,90 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
                         it.message else "Saved, but the PC didn't answer from here: ${it.message}"
                 }
             _pcBusy.value = false
+        }
+    }
+
+    // ---------------- TV: no camera / browser -> find the PC on the network, "Allow" on the PC, AniList from it
+
+    data class PcFind(val searching: Boolean = false, val found: List<PcFound>? = null, val asking: PcFound? = null)
+
+    private val _pcFind = MutableStateFlow(PcFind())
+    val pcFind: StateFlow<PcFind> = _pcFind.asStateFlow()
+
+    /** Running on a TV (Android TV / Google TV): no QR scanner, no browser sign-in. */
+    val isTv: Boolean = com.example.animetracker.ui.Tv.isTv(getApplication())
+
+    /** This device's home-network prefixes ("192.168.1."), from its IPv4 addresses. */
+    private fun localPrefixes(): List<String> = runCatching {
+        val cm = getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java)
+        val nets = listOfNotNull(cm.activeNetwork) + cm.allNetworks.toList()
+        nets.distinct().flatMap { cm.getLinkProperties(it)?.linkAddresses.orEmpty() }
+            .mapNotNull { it.address as? java.net.Inet4Address }
+            .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress && it.isSiteLocalAddress }
+            .map { it.hostAddress!!.substringBeforeLast('.') + "." }
+            .distinct()
+    }.getOrDefault(emptyList())
+
+    fun findPcs() {
+        if (_pcFind.value.searching) return
+        viewModelScope.launch {
+            _pcFind.value = PcFind(searching = true)
+            val prefixes = localPrefixes()
+            // debug builds: `adb shell setprop debug.animetracker.pcport <port>` = a test PC on another port
+            val port = if (BuildConfig.DEBUG) runCatching {
+                Runtime.getRuntime().exec(arrayOf("getprop", "debug.animetracker.pcport")).inputStream
+                    .bufferedReader().readText().trim().toIntOrNull()
+            }.getOrNull() ?: PcLinkConfig.DEFAULT_PORT else PcLinkConfig.DEFAULT_PORT
+            val found = if (prefixes.isEmpty()) emptyList() else pcLink.discover(prefixes, port)
+            _pcFind.value = PcFind(found = found)
+            if (prefixes.isEmpty()) _userMessage.value = "Not on a home network (Wi-Fi or cable) - can't look for the PC."
+            else if (found.isEmpty()) _userMessage.value = "No PC found on ${prefixes.joinToString { it + "x" }}. " +
+                "On the PC: Video Capture → Settings → Phone → switch it on, then search again."
+        }
+    }
+
+    private fun deviceName(): String {
+        val ctx = getApplication<Application>()
+        val name = runCatching {
+            android.provider.Settings.Global.getString(ctx.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+        }.getOrNull()
+        return name?.takeIf { it.isNotBlank() } ?: (android.os.Build.MODEL + if (isTv) " (TV)" else "")
+    }
+
+    /** Links to [pc] by asking it: the PC shows "Allow?"; then, if this device isn't signed in, AniList from the PC. */
+    fun pairByAsking(pc: PcFound) {
+        if (_pcBusy.value) return
+        viewModelScope.launch {
+            _pcFind.value = _pcFind.value.copy(asking = pc)
+            _pcBusy.value = true
+            pcLink.pairByAsking(pc, deviceName(), onWaiting = {
+                _userMessage.value = "Now click Allow on the PC (${pc.name})."
+            }).onSuccess {
+                _userMessage.value = "Linked to $it. Episodes on the PC now show ⬇."
+                _pcFind.value = PcFind()
+                if (account.value == null) signInFromPc(quiet = true)
+            }.onFailure {
+                _userMessage.value = it.message ?: "Couldn't link to the PC."
+                _pcFind.value = _pcFind.value.copy(asking = null)
+            }
+            _pcBusy.value = false
+        }
+    }
+
+    /** Sign in with the AniList account the linked PC uses (TVs have no browser for the sign-in page). */
+    fun signInFromPc(quiet: Boolean = false) {
+        viewModelScope.launch {
+            val token = runCatching { pcLink.anilistToken() }.getOrNull()
+            if (token == null) {
+                if (!quiet || !isTv) _userMessage.value = "The PC isn't signed in to AniList (or didn't answer). " +
+                    "Sign in on the PC first: Video Capture → Library → Sign in."
+                else _userMessage.value = "Linked. The PC isn't signed in to AniList - sign in there, then use " +
+                    "\"Sign in with the PC's account\"."
+                return@launch
+            }
+            syncManager.signIn(token)
+                .onSuccess { _userMessage.value = "Signed in as ${it.name} (from the PC). Your list is syncing." }
+                .onFailure { _userMessage.value = "Sign-in failed: ${it.message ?: "unknown error"}" }
         }
     }
 

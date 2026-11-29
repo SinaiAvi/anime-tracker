@@ -1,5 +1,6 @@
 package com.example.animetracker.ui.screens
 
+import com.example.animetracker.ui.rememberTvField
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -128,18 +129,41 @@ private fun PcLinkCard(pc: PcLinkState, busy: Boolean, viewModel: AnimeViewModel
     SectionCard(Icons.Default.Computer, "PC link (Video Capture)") {
         val cfg = pc.config
         if (cfg == null) {
-            Muted("Link this phone to the Video Capture app on your PC: see which episodes are downloaded there (⬇), " +
-                "ask the PC to download an episode or a whole season, play PC files on the phone, and get a " +
+            Muted((if (viewModel.isTv) "Link this TV" else "Link this phone") + " to the Video Capture app on your PC: see which episodes are downloaded there (⬇), " +
+                "ask the PC to download an episode or a whole season, play PC files here, and get a " +
                 "notification when they're ready. No cloud: your PC is the server.")
-            Muted("On the PC: Settings → Phone → tick \"Let the Anime Tracker phone app connect\". Then scan the QR " +
-                "code shown there - with the button below or simply with the phone's camera.")
+            val find by viewModel.pcFind.collectAsState()
+            if (viewModel.isTv) Muted("On the PC: Settings → Phone → tick \"Let the Anime Tracker phone app connect\". " +
+                "Then find the PC here and click Allow on the PC.")
+            else Muted("On the PC: Settings → Phone → tick \"Let the Anime Tracker phone app connect\". Then scan the QR " +
+                "code shown there - with the button below or simply with the phone's camera - or find the PC on " +
+                "this Wi-Fi and click Allow on the PC.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { scan() }, enabled = !busy, modifier = Modifier.testTag("pc_scan_button")) {
+                if (!viewModel.isTv) Button(onClick = { scan() }, enabled = !busy, modifier = Modifier.testTag("pc_scan_button")) {
                     Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Scan QR code")
                 }
+                val findButton: @Composable () -> Unit = {
+                    Text(if (find.searching) "Looking…" else if (find.found != null) "Search again" else "Find the PC")
+                }
+                // stays enabled while looking: a disabled button loses the remote's focus (findPcs ignores repeats)
+                if (viewModel.isTv) Button(onClick = { viewModel.findPcs() },
+                    modifier = Modifier.testTag("pc_find_button")) { findButton() }
+                else OutlinedButton(onClick = { viewModel.findPcs() },
+                    modifier = Modifier.testTag("pc_find_button")) { findButton() }
                 OutlinedButton(onClick = { typing = !typing }) { Text("Type it in") }
+            }
+            if (find.searching) Muted("Looking for Video Capture on this network…")
+            find.found?.forEach { found ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text(found.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Muted(if (find.asking == found) "Click Allow on the PC…" else "${found.host} · port ${found.port}")
+                    }
+                    Button(onClick = { viewModel.pairByAsking(found) },
+                        modifier = Modifier.testTag("pc_found_link")) { Text("Link") }
+                }
             }
             if (busy) CircularProgressIndicator(modifier = Modifier.size(24.dp))
             if (typing) ManualEntry(onLink = { viewModel.pairPc(it) })
@@ -165,7 +189,7 @@ private fun PcLinkCard(pc: PcLinkState, busy: Boolean, viewModel: AnimeViewModel
                     Spacer(Modifier.width(4.dp))
                     Text("Check")
                 }
-                OutlinedButton(onClick = { scan() }, enabled = !busy) { Text("Scan again") }
+                if (!viewModel.isTv) OutlinedButton(onClick = { scan() }, enabled = !busy) { Text("Scan again") }
                 TextButton(onClick = { viewModel.unlinkPc() }) { Text("Unlink") }
             }
         }
@@ -179,12 +203,15 @@ private fun ManualEntry(onLink: (PcLinkConfig) -> Unit) {
     var code by rememberSaveable { mutableStateOf("") }
     val cfg = remember(address, port, code) { PcLinkConfig.manual(address, port, code) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val tvf5 = rememberTvField()
         OutlinedTextField(address, { address = it }, label = { Text("PC address (e.g. 192.168.1.20, 100.x.y.z)") },
-            singleLine = true, modifier = Modifier.fillMaxWidth())
+            singleLine = true, modifier = Modifier.then(tvf5.modifier).fillMaxWidth(), readOnly = tvf5.readOnly)
+        val tvf6 = rememberTvField()
         OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("Port") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.then(tvf6.modifier).fillMaxWidth(), readOnly = tvf6.readOnly)
+        val tvf7 = rememberTvField()
         OutlinedTextField(code, { code = it.trim() }, label = { Text("Code") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth())
+            modifier = Modifier.then(tvf7.modifier).fillMaxWidth(), readOnly = tvf7.readOnly)
         Button(onClick = { cfg?.let(onLink) }, enabled = cfg != null) { Text("Link") }
     }
 }
@@ -229,7 +256,7 @@ private fun PcDownloadsCard(pc: PcLinkState) {
 private fun OfflineCard(viewModel: AnimeViewModel) {
     val saved by viewModel.offlineSaved.collectAsState()
     val count = saved.values.sumOf { it.size }
-    SectionCard(Icons.Default.Computer, "Saved on the phone") {
+    SectionCard(Icons.Default.Computer, if (viewModel.isTv) "Saved on the TV" else "Saved on the phone") {
         Muted("Save episodes from the PC to watch without the PC or internet (show page → On your PC → 📱). A saved " +
             "episode is deleted after you watch it.")
         Muted("$count episode(s) · ${viewModel.offlineUsedBytes() / 1_048_576} MB")

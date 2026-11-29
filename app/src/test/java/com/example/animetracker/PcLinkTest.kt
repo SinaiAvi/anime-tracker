@@ -11,6 +11,8 @@ import com.example.animetracker.data.pclink.PcDownloaded
 import com.example.animetracker.data.pclink.PcEpisodeFile
 import com.example.animetracker.data.pclink.PcLinkConfig
 import com.example.animetracker.data.pclink.PcLinkException
+import com.example.animetracker.data.pclink.PcFound
+import com.example.animetracker.data.pclink.PcPairState
 import com.example.animetracker.data.pclink.PcLinkRepository
 import com.example.animetracker.data.pclink.PcLinkStore
 import com.example.animetracker.data.pclink.PcStatus
@@ -85,6 +87,24 @@ private class FakePc(var up: Set<String>, val token: String = "abcdefghjkmnpqrs"
         todo.forEach { busy += PcBusy(aniListId, it, "line", null) }
         return PcDownloadResult(true, todo, episodes.filter { it in have }, emptyList(), emptyList(), "ok")
     }
+
+    // a TV: found by ping, paired by "Allow" on the PC, AniList from the PC
+    var answer = "ok"            // what the PC user clicks: ok / denied / (never) waiting
+    var polls = 0
+    val pairAsked = mutableListOf<String>()
+    var anilist: String? = "anilist-token"
+    override suspend fun ping(base: String): String? = if (up.any { base.contains("//$it:") }) "MY-PC" else null
+    override suspend fun pairRequest(base: String, device: String): String {
+        if (up.none { base.contains("//$it:") }) throw java.io.IOException("unreachable")
+        pairAsked += device; return "req1"
+    }
+    override suspend fun pairState(base: String, request: String): PcPairState {
+        polls++
+        if (polls < 3) return PcPairState("waiting", null)
+        return if (answer == "ok") PcPairState("ok",
+            "animetracker://pc-link?n=MY-PC&p=9615&h=10.9.9.9,100.101.102.103&t=$token") else PcPairState(answer, null)
+    }
+    override suspend fun anilistToken(base: String, token: String): String? { check(base, token); return anilist }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -184,6 +204,45 @@ class PcLinkTest {
         assertFalse(repo.refresh())
         assertFalse(repo.state.value.connected)
         assertTrue(repo.state.value.error!!.contains("MY-PC"))
+    }
+
+    @Test
+    fun tvFindsThePcAndLinksWhenAllowedOnThePc() = runBlocking {
+        val store = MemStore()
+        val pc = FakePc(up = setOf(home))
+        val repo = PcLinkRepository(store, pc, scope)
+        val found = repo.discover(listOf("192.168.1.", "10.0.0."))
+        assertEquals(listOf(PcFound(home, 9615, "MY-PC")), found)
+
+        var waiting = false
+        val r = repo.pairByAsking(found.single(), "Living room TV", onWaiting = { waiting = true }, pollMs = 1)
+        assertTrue(r.exceptionOrNull()?.message ?: "", r.isSuccess)
+        assertTrue(waiting)
+        assertEquals(listOf("Living room TV"), pc.pairAsked)
+        // the address the TV found the PC at goes first (the PC's own list started with another network)
+        assertEquals(listOf(home, "10.9.9.9", tailscale), store.cfg.value!!.hosts)
+        assertEquals("abcdefghjkmnpqrs", store.cfg.value!!.token)
+        assertTrue(repo.state.value.connected)
+        assertEquals("anilist-token", repo.anilistToken())
+        pc.anilist = null
+        assertNull(repo.anilistToken())
+
+        val pc2 = FakePc(up = setOf(home)).apply { answer = "denied" }
+        val store2 = MemStore()
+        val r2 = PcLinkRepository(store2, pc2, scope).pairByAsking(PcFound(home, 9615, "MY-PC"), "TV", pollMs = 1)
+        assertTrue(r2.exceptionOrNull()!!.message!!.contains("said no"))
+        assertNull(store2.cfg.value)
+    }
+
+    @Test
+    fun tvThatCantDecode4k144AsksForTheOtherCopies() = runBlocking {
+        val repo = PcLinkRepository(MemStore(), FakePc(up = setOf(home)), scope)
+        assertTrue(repo.pair(cfg).isSuccess)
+        repo.screenHz = 120f
+        repo.decodes4k144 = false
+        assertEquals("http://192.168.1.20:9615/api/file/7/2?hz=120&smooth=0", repo.fileUrl(7, 2))
+        repo.decodes4k = false
+        assertEquals("http://192.168.1.20:9615/api/file/7/2?hz=120&smooth=0&original=1", repo.fileUrl(7, 2))
     }
 
     @Test

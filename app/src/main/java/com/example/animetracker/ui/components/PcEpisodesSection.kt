@@ -90,6 +90,7 @@ fun PcEpisodesSection(
     onSave: (List<Int>) -> Unit = {},
     onDeleteSaved: (Int) -> Unit = {}
 ) {
+    val here = if (com.example.animetracker.ui.Tv.isTv(androidx.compose.ui.platform.LocalContext.current)) "TV" else "phone"
     if (!state.linked) return
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
     val count = pcEpisodeCount(anime, state).coerceAtMost(2000)
@@ -157,7 +158,7 @@ fun PcEpisodesSection(
             text = {
                 Text(when (mark) {
                     PcMark.ON_PC -> "On your PC" + (file?.let { " (${it.size / 1_048_576} MB)" } ?: "") + "." +
-                        when { ep in saved -> " Saved on the phone too - plays without the PC; deleted after you watch it."
+                        when { ep in saved -> " Saved on this ${here} too - plays without the PC; deleted after you watch it."
                                ep in copying -> " Saving to the phone: ${copying[ep]}%."
                                else -> "" }
                     PcMark.BUSY -> when (state.busy[anime.aniListId to ep]?.state) {
@@ -175,7 +176,7 @@ fun PcEpisodesSection(
                 when (mark) {
                     PcMark.ON_PC -> Row {
                         if (ep in saved) TextButton(onClick = { picked = null; onDeleteSaved(ep) }) { Text("Delete from phone") }
-                        else if (ep !in copying) TextButton(onClick = { picked = null; onSave(listOf(ep)) }) { Text("Save to phone") }
+                        else if (ep !in copying) TextButton(onClick = { picked = null; onSave(listOf(ep)) }) { Text("Save to $here") }
                         TextButton(onClick = { picked = null; onPlay(ep) }) { Text(if (ep in saved) "Play" else "Play from PC") }
                     }
                     PcMark.NONE, PcMark.ASKED -> TextButton(onClick = { picked = null; onDownload(listOf(ep), false) },

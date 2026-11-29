@@ -61,6 +61,13 @@ class AnimeTrackerApp : Application() {
             getSystemService(android.hardware.display.DisplayManager::class.java)
                 .getDisplay(android.view.Display.DEFAULT_DISPLAY).supportedModes.maxOf { it.refreshRate }
         }.getOrDefault(0f)
+        runCatching {   // what the PC's 4K copies (HEVC) need: can this device play them?
+            val hevc = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
+                .filter { !it.isEncoder && it.supportedTypes.any { t -> t.equals("video/hevc", true) } }
+                .mapNotNull { runCatching { it.getCapabilitiesForType("video/hevc").videoCapabilities }.getOrNull() }
+            container.pcLink.decodes4k = hevc.any { it.areSizeAndRateSupported(3840, 2160, 24.0) }
+            container.pcLink.decodes4k144 = hevc.any { it.areSizeAndRateSupported(3840, 2160, 143.0) }
+        }
         Notifier.createChannels(this)
         BackgroundChecks.schedule(this)
     }

@@ -106,6 +106,26 @@ port 9615, switched on in its Settings → Phone, QR code). Away from home: **Ta
   ≥100 Hz → the PC's smooth 4K 144 copy). `PcPlayerActivity`: decoder errors 4001–4005 on a stream → retries
   `&original=1` at the same spot. `OfflineCopyWorker` keeps the ETag in `<file>.part.etag` and resumes with
   If-Range (a different file → the PC sends it whole).
+- **TV app** (2026-11-29; same APK, user's TCL Smart TV Pro = Google TV, Android 14, 4K 60 Hz, MediaTek HEVC
+  decoder; installed over network adb `192.168.1.126:5555`): manifest leanback (not required) + LEANBACK_LAUNCHER +
+  `drawable-xhdpi/tv_banner.png`, touchscreen/camera/orientations not required. `ui/Tv.kt`: `Tv.isTv` (uiMode
+  TELEVISION; debug builds: `adb shell setprop debug.animetracker.tv 1`), `Modifier.remoteLeavesUpDown()` on every
+  text field (Compose fields keep the arrow keys; TV: keyboard only after OK). TV layout: `NavigationRail` on the
+  left instead of the bottom bar (MainActivity), strong focus highlight via `LocalRippleConfiguration` (Theme.kt).
+  Pairing without camera: Settings → "Find the PC" (`PcLinkRepository.discover` pings `/api/ping` on the /24 of
+  each IPv4 address, debug port override `debug.animetracker.pcport`) → "Link" (`pairByAsking`: POST `/api/pair`,
+  the PC shows "Allow?", poll `/api/pair/<id>` → the QR link; the found address goes first). No browser on TVs:
+  "Sign in with the PC's account" (`/api/anilist` → `syncManager.signIn`), done automatically after TV pairing.
+  `decodes4k` / `decodes4k144` (MediaCodecList HEVC caps, AnimeTrackerApp) → `&smooth=0` / `&original=1`.
+  PcPlayerActivity: OK presses Skip intro / Next episode while they show. Verified on the real TV: linked,
+  signed in, list synced, 4K copy streamed (HEVC 3840x2160, hardware decoder, ~0 dropped frames).
+  My List header scrolls with the list. TV text fields are read-only until OK (`rememberTvField`, then the
+  keyboard opens). Player: "Version" (original or a PC 4K copy; `/api/downloaded` lists `copies`,
+  `PcLinkRepository.versions/pickVersion`, `&copy=`) and "Info" stats (version, size/codec/fps/bitrate, decoder,
+  screen mode, frames shown/dropped, buffer); remote Info key = stats, Menu = version.
+- **Builds for devices: `$G :app:assembleHome`** (`app/build/outputs/apk/home/app-home.apk`): release speed (not
+  debuggable - debug Compose lagged on the TV), signed with `debug.keystore` so it installs over debug builds.
+  Debug-only switches (`debug.animetracker.*` props) are off in it.
 - Emulator e2e (2026-11-24, fake PC on 10.0.2.2:19617): pairing link cold/warm start, ⬇ marks, Download on PC,
   Play from PC streaming all worked. **Not yet installed on the real phone / tried with Tailscale.**
 

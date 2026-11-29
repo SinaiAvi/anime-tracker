@@ -1,5 +1,6 @@
 package com.example.animetracker.ui.components
 
+import com.example.animetracker.ui.rememberTvField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -54,7 +55,8 @@ fun ProgressDialog(
                 Text(anime.displayTitle, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
+                    val tvf1 = rememberTvField()
+                    OutlinedTextField(readOnly = tvf1.readOnly, 
                         value = text,
                         onValueChange = { new ->
                             val digits = new.filter { it.isDigit() }.take(4)
@@ -64,7 +66,7 @@ fun ProgressDialog(
                         label = { Text("Episode") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
+                        modifier = Modifier.then(tvf1.modifier)
                             .width(120.dp)
                             .testTag("progress_dialog_input")
                     )

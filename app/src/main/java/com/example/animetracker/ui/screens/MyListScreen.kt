@@ -58,6 +58,7 @@ fun MyListScreen(
     val myListQuery by viewModel.myListSearchQuery.collectAsState()
     val selectedStatus by viewModel.myListStatusFilter.collectAsState()
     val collapsedGroups by viewModel.collapsedGroupIds.collectAsState()
+    val pcLinked = viewModel.pcState.collectAsState().value.linked
 
     Column(
         modifier = modifier
@@ -65,83 +66,89 @@ fun MyListScreen(
             .padding(horizontal = 16.dp)
             .testTag("mylist_screen")
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "My Progress Tracking",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = "Saves automatically on episode or status completion",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        // the title, account, filter and chips scroll away with the list (on a TV they'd fill the screen)
+        val header: @Composable () -> Unit = {
+          Column {
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "My Progress Tracking",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Saves automatically on episode or status completion",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(12.dp))
 
-        AccountCard(
-            account = account,
-            syncState = syncState,
-            lastSyncAt = lastSyncAt,
-            signInUrl = viewModel.signInUrl(),
-            onSyncNow = { viewModel.syncNow() },
-            onSignOut = { viewModel.signOut() }
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = onAddWatchedShows,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("add_watched_shows_button")
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null)
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Add shows you've already watched")
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-
-        SearchBar(
-            query = myListQuery,
-            onQueryChange = { viewModel.setMyListSearchQuery(it) },
-            placeholder = "Filter tracking list..."
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
-        ) {
-            item {
-                ElevatedFilterChip(
-                    selected = selectedStatus == null,
-                    onClick = { viewModel.setMyListStatusFilter(null) },
-                    label = { Text("All") },
-                    colors = FilterChipDefaults.elevatedFilterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.primary
-                    ),
-                    modifier = Modifier.testTag("status_chip_all")
-                )
+            AccountCard(
+                account = account,
+                syncState = syncState,
+                lastSyncAt = lastSyncAt,
+                signInUrl = viewModel.signInUrl(),
+                onSyncNow = { viewModel.syncNow() },
+                onSignOut = { viewModel.signOut() },
+                onSignInFromPc = if (pcLinked) ({ viewModel.signInFromPc() }) else null
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onAddWatchedShows,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("add_watched_shows_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Add shows you've already watched")
             }
-            items(WatchStatus.values()) { status ->
-                ElevatedFilterChip(
-                    selected = selectedStatus == status,
-                    onClick = { viewModel.setMyListStatusFilter(status) },
-                    label = { Text(status.getDisplayName()) },
-                    colors = FilterChipDefaults.elevatedFilterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.primary
-                    ),
-                    modifier = Modifier.testTag("status_chip_${status.name}")
-                )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SearchBar(
+                query = myListQuery,
+                onQueryChange = { viewModel.setMyListSearchQuery(it) },
+                placeholder = "Filter tracking list..."
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    ElevatedFilterChip(
+                        selected = selectedStatus == null,
+                        onClick = { viewModel.setMyListStatusFilter(null) },
+                        label = { Text("All") },
+                        colors = FilterChipDefaults.elevatedFilterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.testTag("status_chip_all")
+                    )
+                }
+                items(WatchStatus.values()) { status ->
+                    ElevatedFilterChip(
+                        selected = selectedStatus == status,
+                        onClick = { viewModel.setMyListStatusFilter(status) },
+                        label = { Text(status.getDisplayName()) },
+                        colors = FilterChipDefaults.elevatedFilterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.testTag("status_chip_${status.name}")
+                    )
+                }
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+          }
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
         if (groupedList.isEmpty()) {
+            header()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -190,6 +197,7 @@ fun MyListScreen(
                     .weight(1f)
                     .testTag("mylist_grouped_seasons")
             ) {
+                item(key = "header") { header() }
                 items(groupedList, key = { it.groupId }) { group ->
                     val isCollapsed = collapsedGroups.contains(group.groupId)
                     SeasonGroupCard(

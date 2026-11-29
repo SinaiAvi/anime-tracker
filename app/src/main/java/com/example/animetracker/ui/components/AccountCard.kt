@@ -54,7 +54,9 @@ fun AccountCard(
     signInUrl: String?,
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Linked to the PC: sign in with the PC's AniList account (a TV has no browser for the sign-in page). */
+    onSignInFromPc: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     Card(
@@ -90,11 +92,21 @@ fun AccountCard(
                                 Toast.LENGTH_LONG
                             ).show()
                         } else {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(signInUrl)))
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(signInUrl)))
+                            } catch (e: android.content.ActivityNotFoundException) {
+                                Toast.makeText(context, "No web browser here - link the PC (Settings), then use " +
+                                    "\"Sign in with the PC's account\".", Toast.LENGTH_LONG).show()
+                            }
                         }
                     },
                     modifier = Modifier.testTag("anilist_sign_in_button")
                 ) { Text("Sign in with AniList") }
+                if (onSignInFromPc != null) {
+                    Spacer(Modifier.size(6.dp))
+                    androidx.compose.material3.OutlinedButton(onClick = onSignInFromPc,
+                        modifier = Modifier.testTag("anilist_from_pc_button")) { Text("Sign in with the PC's account") }
+                }
             }
             return@Card
         }

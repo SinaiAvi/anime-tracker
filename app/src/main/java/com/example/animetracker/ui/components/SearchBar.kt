@@ -1,5 +1,6 @@
 package com.example.animetracker.ui.components
 
+import com.example.animetracker.ui.rememberTvField
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,7 +33,8 @@ fun SearchBar(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    OutlinedTextField(
+    val tvf2 = rememberTvField()
+    OutlinedTextField(readOnly = tvf2.readOnly, 
         value = query,
         onValueChange = onQueryChange,
         placeholder = {
@@ -83,6 +85,7 @@ fun SearchBar(
             }
         ),
         modifier = modifier
+            .then(tvf2.modifier)
             .fillMaxWidth()
             .testTag("search_text_field")
     )

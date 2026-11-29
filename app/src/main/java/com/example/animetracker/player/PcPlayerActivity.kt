@@ -73,6 +73,7 @@ class PcPlayerActivity : ComponentActivity() {
         override fun run() {
             if (ticks++ % 5 == 0) check()
             overlay()
+            updateStats()
             handler.postDelayed(this, 1_000L)
         }
     }
@@ -81,6 +82,136 @@ class PcPlayerActivity : ComponentActivity() {
     private var segments: List<com.example.animetracker.data.pclink.PcSegment> = emptyList()
     private var segmentsAsked = false
     private lateinit var skipButton: android.widget.Button
+    private var playerView: PlayerView? = null
+    private var statsView: android.widget.TextView? = null
+    private var decoderName = ""
+    private var playingUrl = ""
+    private var lastFrames = -1
+    private var lastFramesAt = 0L
+    private var measuredFps = 0.0
+
+    // ---- Version (original or one of the PC's 4K copies) and the stats panel, like the PC player's "I"
+    private val versionNames = mapOf("original" to "Original (the download)", "fast" to "4K Fast (Anime4K)",
+        "best" to "4K Best (Real-ESRGAN)", "smooth" to "4K 144 smooth (RIFE + Anime4K)")
+
+    private fun versionOf(u: String): String = when {
+        u.startsWith("file:") -> "saved"
+        "original=1" in u || "copy=original" in u -> "original"
+        else -> Regex("[?&]copy=([a-z]+)").find(u)?.groupValues?.get(1) ?: "auto"
+    }
+
+    private fun versionLabel(v: String) = when (v) {
+        "saved" -> "Saved on this device"
+        "auto" -> "Chosen by the PC"
+        else -> versionNames[v] ?: v
+    }
+
+    private fun chooseVersion() {
+        val p = player ?: return
+        val id = intent.getIntExtra(ID, 0)
+        val ep = intent.getIntExtra(EP, 0)
+        if (playingUrl.startsWith("file:")) {
+            Toast.makeText(this, "This is the copy saved on this device.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val vs = pcLink.versions(id, ep)
+        val cur = versionOf(playingUrl)
+        val sizes = pcLink.state.value.downloaded[id]?.get(ep)
+        val labels = vs.map { v ->
+            val mb = (if (v == "original") sizes?.size else sizes?.copies?.get(v))?.let { " · ${it / 1_000_000} MB" } ?: ""
+            versionLabel(v) + mb
+        }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (vs.size > 1) "Play which version?" else "No 4K copy of this episode yet (make one on the PC)")
+            .setSingleChoiceItems(labels, vs.indexOf(cur).coerceAtLeast(0)) { d, i ->
+                d.dismiss()
+                if (vs[i] == cur) return@setSingleChoiceItems
+                val u = pcLink.fileUrl(id, ep, original = vs[i] == "original", copy = vs[i]) ?: return@setSingleChoiceItems
+                val at = p.currentPosition
+                playingUrl = u
+                p.setMediaItem(MediaItem.Builder().setUri(u).setMediaId(key).build(), at)
+                p.prepare()
+                p.play()
+                Toast.makeText(this, versionLabel(vs[i]), Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun toggleStats() {
+        val v = statsView ?: return
+        v.visibility = if (v.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
+        updateStats()
+    }
+
+    /** Version, video size / codec / frame rate / bit rate, decoder, the screen's mode, frames shown and dropped. */
+    private fun updateStats() {
+        val v = statsView ?: return
+        val p = player ?: return
+        if (v.visibility != android.view.View.VISIBLE) return
+        val f = p.videoFormat
+        val c = p.videoDecoderCounters?.also { it.ensureUpdated() }
+        // frames shown per second, measured (some files don't say their frame rate)
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (c != null && p.isPlaying) {
+            if (lastFrames >= 0 && nowMs > lastFramesAt) measuredFps =
+                (c.renderedOutputBufferCount - lastFrames) * 1000.0 / (nowMs - lastFramesAt)
+            lastFrames = c.renderedOutputBufferCount
+            lastFramesAt = nowMs
+        } else lastFrames = -1
+        val id = intent.getIntExtra(ID, 0)
+        val ep = intent.getIntExtra(EP, 0)
+        val ver = versionOf(playingUrl)
+        val file = pcLink.state.value.downloaded[id]?.get(ep)
+        val bytes = when (ver) {
+            "original" -> file?.size
+            "saved" -> runCatching { java.io.File(android.net.Uri.parse(playingUrl).path!!).length() }.getOrNull()
+            else -> file?.copies?.get(ver)
+        }
+        val mbps = if (bytes != null && p.duration > 0) bytes * 8.0 / (p.duration / 1000.0) / 1e6 else null
+        val mode = if (android.os.Build.VERSION.SDK_INT >= 30) display?.mode else null
+        val rates = if (android.os.Build.VERSION.SDK_INT >= 30)
+            display?.supportedModes?.map { it.refreshRate.toInt() }?.distinct()?.sorted() else null
+        val codec = f?.sampleMimeType?.substringAfter('/')?.uppercase()?.replace("AVC", "H.264")?.replace("HEVC", "HEVC (H.265)")
+        val hw = decoderName.isNotEmpty() && !decoderName.startsWith("c2.android") && !decoderName.startsWith("OMX.google")
+        v.text = buildString {
+            appendLine("Version   ${versionLabel(ver)}")
+            if (f != null) appendLine("Video     ${f.width}×${f.height} · ${codec ?: "?"} · " +
+                (if (f.frameRate > 0) "%.3f fps".format(f.frameRate) else "fps not in the file") +
+                (mbps?.let { " · %.1f Mb/s".format(it) } ?: ""))
+            if (decoderName.isNotEmpty()) appendLine("Decoder   $decoderName (${if (hw) "hardware" else "software"})")
+            if (mode != null) appendLine("Screen    ${mode.physicalWidth}×${mode.physicalHeight} @ %.0f Hz".format(mode.refreshRate) +
+                (rates?.let { " (can do ${it.joinToString("/")} Hz)" } ?: ""))
+            if (c != null) appendLine("Frames    ${c.renderedOutputBufferCount} shown · ${c.droppedBufferCount} dropped" +
+                (if (measuredFps > 0) " · %.1f a second now".format(measuredFps) else "") +
+                " (max ${c.maxConsecutiveDroppedBufferCount} in a row)")
+            appendLine("Buffer    ${p.totalBufferedDuration / 1000} s ahead" +
+                (if (playingUrl.startsWith("http")) " · from ${android.net.Uri.parse(playingUrl).host}" else ""))
+            append("Info: OK on \"Info\" or the remote's Info key")
+        }
+    }
+
+    /**
+     * Remote control (TV): OK presses "Skip intro" / "Episode N+1" while one shows and the controls are hidden;
+     * any other key opens the controls as usual.
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_UP) when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_INFO, android.view.KeyEvent.KEYCODE_TV_DATA_SERVICE -> { toggleStats(); return true }
+            android.view.KeyEvent.KEYCODE_MENU -> { chooseVersion(); return true }
+        }
+        val ok = event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+            event.keyCode == android.view.KeyEvent.KEYCODE_ENTER || event.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+        val controls = playerView?.isControllerFullyVisible == true
+        if (ok && !controls && ::skipButton.isInitialized) {
+            val target = listOf(skipButton, nextButton).firstOrNull { it.visibility == android.view.View.VISIBLE }
+            if (target != null) {
+                if (event.action == android.view.KeyEvent.ACTION_UP) target.performClick()
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
     private lateinit var nextButton: android.widget.Button
     private lateinit var cancelButton: android.widget.Button
     private var countdown = -1          // seconds to the next episode; -1 = not counting
@@ -150,7 +281,7 @@ class PcPlayerActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        val view = PlayerView(this).apply {
+        val view = PlayerView(this).also { playerView = it }.apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setBackgroundColor(Color.BLACK)
             keepScreenOn = true
@@ -176,6 +307,29 @@ class PcPlayerActivity : ComponentActivity() {
             nextButton.visibility = android.view.View.GONE
             cancelButton.visibility = android.view.View.GONE
         }
+        statsView = android.widget.TextView(this).apply {
+            visibility = android.view.View.GONE
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setBackgroundColor(0xB0000000.toInt())
+            setPadding(24, 16, 24, 16)
+            root.addView(this, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP or android.view.Gravity.START)
+                .apply { setMargins(32, 32, 32, 32) })
+        }
+        // "Version" and "Info" next to the player's own buttons (reachable with the remote like them)
+        view.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_basic_controls)?.let { bar ->
+            fun add(label: String, onClick: () -> Unit) = bar.addView(android.widget.Button(this,
+                null, android.R.attr.borderlessButtonStyle).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                isAllCaps = false
+                setOnClickListener { onClick() }
+            }, 0)
+            add("Info") { toggleStats() }
+            add("Version") { chooseVersion() }
+        }
         setContentView(root)
 
         val http = DefaultHttpDataSource.Factory()
@@ -190,11 +344,22 @@ class PcPlayerActivity : ComponentActivity() {
             .build()
         player = p
         view.player = p
+        playingUrl = url
+        p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                                                   decoderName: String, initializedTimestampMs: Long,
+                                                   initializationDurationMs: Long) {
+                this@PcPlayerActivity.decoderName = decoderName
+            }
+        })
         p.setMediaItem(MediaItem.Builder().setUri(url).setMediaId(key).build())
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                if (url.startsWith("http") && "original=1" !in url && error.errorCode in 4001..4005) {
-                    url = url + (if ('?' in url) "&" else "?") + "original=1"   // the 4K copy is too much: the original
+                if (playingUrl.startsWith("http") && versionOf(playingUrl) != "original" && error.errorCode in 4001..4005) {
+                    // the 4K copy is too much for this device: the original, same spot
+                    url = pcLink.fileUrl(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0), original = true)
+                        ?: (playingUrl + "&original=1")
+                    playingUrl = url
                     val at = p.currentPosition
                     p.setMediaItem(MediaItem.Builder().setUri(url).setMediaId(key).build(), at)
                     p.prepare()

@@ -1,5 +1,6 @@
 package com.example.animetracker
 
+import androidx.compose.foundation.background
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
@@ -95,15 +96,50 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    Scaffold(
+                    val navBackStackEntry by navController.currentBackStackEntryAsState()
+                    val currentRoute = navBackStackEntry?.destination?.route
+                    // the tab row only on the root pages
+                    val showTabs = currentRoute in listOf(Routes.HOME, Routes.MY_LIST, Routes.SETTINGS)
+                    fun go(route: String) = navController.navigate(route) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                    val tabs = listOf(
+                        Triple(Routes.HOME, Icons.Default.Search, "Discover") to "nav_item_discover",
+                        Triple(Routes.MY_LIST, Icons.Default.List, "My List") to "nav_item_mylist",
+                        Triple(Routes.SETTINGS, Icons.Default.Settings, "Settings") to "nav_item_settings"
+                    )
+
+                    if (viewModel.isTv) {
+                        // TV: the tabs on the left (one Left press from anywhere), no bottom bar to scroll down to
+                        androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)) {
+                            if (showTabs) androidx.compose.material3.NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.testTag("app_navigation_bar")
+                            ) {
+                                androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 24.dp))
+                                tabs.forEach { (t, tag) ->
+                                    androidx.compose.material3.NavigationRailItem(
+                                        selected = currentRoute == t.first,
+                                        onClick = { go(t.first) },
+                                        icon = { Icon(imageVector = t.second, contentDescription = t.third) },
+                                        label = { Text(t.third) },
+                                        modifier = Modifier.testTag(tag)
+                                    )
+                                }
+                            }
+                            AppNavGraph(
+                                navController = navController,
+                                viewModel = viewModel,
+                                // TV screens: keep clear of the overscan edge
+                                modifier = Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 12.dp)
+                            )
+                        }
+                    } else Scaffold(
                         bottomBar = {
-                            val navBackStackEntry by navController.currentBackStackEntryAsState()
-                            val currentRoute = navBackStackEntry?.destination?.route
-
-                            // Display bottom selector navigation row only on root pages
-                            val showBottomBar = currentRoute in listOf(Routes.HOME, Routes.MY_LIST, Routes.SETTINGS)
-
-                            if (showBottomBar) {
+                            if (showTabs) {
                                 NavigationBar(
                                     containerColor = MaterialTheme.colorScheme.surface,
                                     tonalElevation = 0.dp,
@@ -111,68 +147,15 @@ class MainActivity : ComponentActivity() {
                                         .windowInsetsPadding(WindowInsets.navigationBars)
                                         .testTag("app_navigation_bar")
                                 ) {
-                                    NavigationBarItem(
-                                        selected = currentRoute == Routes.HOME,
-                                        onClick = {
-                                            navController.navigate(Routes.HOME) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Default.Search,
-                                                contentDescription = "Discover"
-                                            )
-                                        },
-                                        label = { Text("Discover") },
-                                        modifier = Modifier.testTag("nav_item_discover")
-                                    )
-
-                                    NavigationBarItem(
-                                        selected = currentRoute == Routes.MY_LIST,
-                                        onClick = {
-                                            navController.navigate(Routes.MY_LIST) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Default.List,
-                                                contentDescription = "My List"
-                                            )
-                                        },
-                                        label = { Text("My List") },
-                                        modifier = Modifier.testTag("nav_item_mylist")
-                                    )
-
-                                    NavigationBarItem(
-                                        selected = currentRoute == Routes.SETTINGS,
-                                        onClick = {
-                                            navController.navigate(Routes.SETTINGS) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Default.Settings,
-                                                contentDescription = "Settings"
-                                            )
-                                        },
-                                        label = { Text("Settings") },
-                                        modifier = Modifier.testTag("nav_item_settings")
-                                    )
+                                    tabs.forEach { (t, tag) ->
+                                        NavigationBarItem(
+                                            selected = currentRoute == t.first,
+                                            onClick = { go(t.first) },
+                                            icon = { Icon(imageVector = t.second, contentDescription = t.third) },
+                                            label = { Text(t.third) },
+                                            modifier = Modifier.testTag(tag)
+                                        )
+                                    }
                                 }
                             }
                         },

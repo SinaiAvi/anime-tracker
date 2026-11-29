@@ -3,6 +3,8 @@ package com.example.animetracker.data.pclink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +29,9 @@ data class PcLinkState(
     /** Asked for from this phone, not on the PC yet. */
     val requested: Set<Pair<Int, Int>> = emptySet(),
     val status: PcStatus? = null,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    /** The PC's "play the 4K copy when there is one" setting. */
+    val play4k: Boolean = true
 ) {
     val linked: Boolean get() = config != null
 
@@ -81,6 +85,54 @@ class PcLinkRepository(
             named.name
         }
     }
+
+    /**
+     * Video Capture PCs on these networks (prefixes like "192.168.1."; port [port]): pings every address at once,
+     * ~2 s. For a TV, which has no camera for the QR code.
+     */
+    suspend fun discover(prefixes: List<String>, port: Int = PcLinkConfig.DEFAULT_PORT): List<PcFound> =
+        kotlinx.coroutines.coroutineScope {
+            val gate = kotlinx.coroutines.sync.Semaphore(48)
+            prefixes.distinct().flatMap { pre -> (1..254).map { "$pre$it" } }.map { host ->
+                async {
+                    gate.withPermit {
+                        api.ping("http://$host:$port")?.let { PcFound(host, port, it) }
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+
+    /**
+     * Asks [pc] to link this device: the PC shows "Allow?"; waits (≤ 3 min) for the answer, then links with the
+     * link the PC hands over (the same as its QR code). [onWaiting] = the request reached the PC.
+     */
+    suspend fun pairByAsking(pc: PcFound, device: String, onWaiting: () -> Unit = {},
+                             pollMs: Long = 2_000L): Result<String> = runCatching {
+        val base = "http://${pc.host}:${pc.port}"
+        val id = api.pairRequest(base, device)
+        onWaiting()
+        val until = now() + 185_000L
+        var link: String? = null
+        while (link == null) {
+            val st = api.pairState(base, id)
+            when (st.state) {
+                "ok" -> link = st.link ?: throw PcLinkException("The PC said yes but sent no link - try again.")
+                "denied" -> throw PcLinkException("The PC said no (Don't allow).")
+                "expired" -> throw PcLinkException("Nobody answered on the PC in time - try again.")
+            }
+            if (link == null) {
+                if (now() > until) throw PcLinkException("Nobody answered on the PC in time - try again.")
+                kotlinx.coroutines.delay(pollMs)
+            }
+        }
+        val cfg = PcLinkConfig.parse(link) ?: throw PcLinkException("The PC sent a link this app doesn't understand.")
+        // the address that answered goes first: the PC's own list may start with another network
+        val ordered = cfg.copy(hosts = (listOf(pc.host) + cfg.hosts).distinct())
+        pair(ordered).getOrThrow()
+    }
+
+    /** The PC's AniList sign-in (a TV has no browser to sign in): the token, or null. */
+    suspend fun anilistToken(): String? = withPc { b, t -> api.anilistToken(b, t) }
 
     suspend fun unlink() {
         store.save(null)
@@ -162,7 +214,7 @@ class PcLinkRepository(
             val finished = settleRequests(d)
             val req = store.requested()
             _state.update {
-                it.copy(connected = true, checking = false, error = null, downloaded = d.shows,
+                it.copy(connected = true, checking = false, error = null, downloaded = d.shows, play4k = d.play4k,
                     busy = d.busy.associateBy { b -> b.aniListId to b.episode },
                     requested = req.map { r -> r.aniListId to r.episode }.toSet(),
                     status = status ?: it.status, updatedAt = now())
@@ -269,17 +321,43 @@ class PcLinkRepository(
 
     /** This phone screen's best refresh rate: the PC sends its smooth 4K 144 copy to 100 Hz+ screens. */
     var screenHz: Float = 0f
+    /** This device decodes 4K HEVC (the PC's 4K copies) / at 144 fps (the smooth one); most TVs: 4K only to 60. */
+    var decodes4k: Boolean = true
+    var decodes4k144: Boolean = true
 
     /**
      * Address for playing an episode from the PC (send the code as `Authorization: Bearer`). The PC sends
      * the episode's 4K copy when it has one; [original] = the episode's own file (e.g. the 4K one won't decode).
      */
-    fun fileUrl(aniListId: Int, episode: Int, original: Boolean = false): String? {
+    fun fileUrl(aniListId: Int, episode: Int, original: Boolean = false, copy: String? = null): String? {
         val s = _state.value
         val cfg = s.config ?: return null
         val host = s.host ?: cfg.hosts.firstOrNull() ?: return null
+        // the version is picked here when the episode's copies are known (so the player can show / change it)
+        val pick = copy ?: if (original) null else pickVersion(aniListId, episode)
         return "${cfg.baseUrl(host)}/api/file/$aniListId/$episode?hz=${screenHz.toInt()}" +
-            if (original) "&original=1" else ""
+            (if (!decodes4k144) "&smooth=0" else "") + (if (original || !decodes4k) "&original=1" else "") +
+            (if (pick != null) "&copy=$pick" else "")
+    }
+
+    /** The versions of an episode this device can play: "original" first, then the PC's 4K copies it decodes. */
+    fun versions(aniListId: Int, episode: Int): List<String> {
+        val f = _state.value.downloaded[aniListId]?.get(episode) ?: return listOf("original")
+        val ok = f.copies.keys.filter { decodes4k && (it != "smooth" || decodes4k144) }
+        return listOf("original") + listOf("smooth", "best", "fast").filter { it in ok }
+    }
+
+    /**
+     * The version to play: like the PC's player - a 100 Hz+ screen that decodes 4K at 144 fps gets the smooth 4K 144
+     * copy, else Best, then Fast; "original" when there is no copy or the PC's setting is off. null = not known yet.
+     */
+    fun pickVersion(aniListId: Int, episode: Int): String? {
+        val s = _state.value
+        val f = s.downloaded[aniListId]?.get(episode) ?: return null
+        if (!s.play4k || !decodes4k) return "original"
+        val ok = versions(aniListId, episode)
+        val order = if (screenHz >= 100 && decodes4k144) listOf("smooth", "best", "fast") else listOf("best", "fast", "smooth")
+        return order.firstOrNull { it in ok } ?: "original".also { f.size }
     }
 
     fun token(): String? = _state.value.config?.token
