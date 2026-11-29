@@ -18,13 +18,17 @@ user's AniList list). Trakt (non-anime) is PC-only by the user's choice ("the ph
 - Watching outside the apps (Netflix, VLC, other players) should be tracked (PC side does this).
 
 ## Build / run / install
-- No gradle wrapper in the repo. Use the cached Gradle and Android Studio's JDK:
+- Gradle wrapper (added 2026-11-30, Gradle 9.6.0) + Android Studio's JDK:
   ```
   export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
-  G=/c/Users/sinai/.gradle/wrapper/dists/gradle-9.6.0-bin/42k10rwplmzkhuboz9kdazi7s/gradle-9.6.0/bin/gradle
-  $G :app:compileDebugKotlin | :app:testDebugUnitTest | :app:assembleDebug
+  ./gradlew :app:compileDebugKotlin | :app:testDebugUnitTest | :app:assembleHome   (assembleDebug for debug)
   ```
-- `local.properties` → `sdk.dir=C\:/Users/sinai/AppData/Local/Android/Sdk` (git-ignored).
+  (`G=` below in these notes = `./gradlew`.)
+- `local.properties` → `sdk.dir=C\:/Users/<you>/AppData/Local/Android/Sdk` (git-ignored; Android Studio writes it
+  when the project is opened).
+- **Work moved to the user's desktop PC (RTX 2080 Ti) on 2026-11-30.** The laptop (Zenbook 14, Arc 140T) made the
+  transfer kit "Anime suite - move to PC" (Desktop): `.env`, `debug.keystore`, Video Capture's `app/tools`,
+  `app/ffmpeg`, `tests/media`, the app data and Claude's memory, plus `SETUP-ON-PC.md` / `restore.ps1`.
 - `.env` (git-ignored) holds `ANILIST_CLIENT_ID=<number>` → `BuildConfig.ANILIST_CLIENT_ID` (secrets plugin;
   `.env.example` has the placeholder 0). AniList API client: anilist.co/settings/developer, redirect
   `animetracker://anilist-auth`. The PC app uses the **same** client id.
