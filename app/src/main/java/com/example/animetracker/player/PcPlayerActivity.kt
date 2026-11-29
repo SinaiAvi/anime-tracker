@@ -92,12 +92,13 @@ class PcPlayerActivity : ComponentActivity() {
 
     // ---- Version (original or one of the PC's 4K copies) and the stats panel, like the PC player's "I"
     private val versionNames = mapOf("original" to "Original (the download)", "fast" to "4K Fast (Anime4K)",
-        "best" to "4K Best (Real-ESRGAN)", "smooth" to "4K 144 smooth (RIFE + Anime4K)")
+        "best" to "4K Best (Real-ESRGAN)", "smooth" to "4K 144 smooth (RIFE + Anime4K)",
+        "smooth_best" to "4K 144 Best (RIFE + Real-ESRGAN)")
 
     private fun versionOf(u: String): String = when {
         u.startsWith("file:") -> "saved"
         "original=1" in u || "copy=original" in u -> "original"
-        else -> Regex("[?&]copy=([a-z]+)").find(u)?.groupValues?.get(1) ?: "auto"
+        else -> Regex("[?&]copy=([a-z_]+)").find(u)?.groupValues?.get(1) ?: "auto"
     }
 
     private fun versionLabel(v: String) = when (v) {

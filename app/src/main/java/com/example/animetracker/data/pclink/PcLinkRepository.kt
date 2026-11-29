@@ -343,8 +343,8 @@ class PcLinkRepository(
     /** The versions of an episode this device can play: "original" first, then the PC's 4K copies it decodes. */
     fun versions(aniListId: Int, episode: Int): List<String> {
         val f = _state.value.downloaded[aniListId]?.get(episode) ?: return listOf("original")
-        val ok = f.copies.keys.filter { decodes4k && (it != "smooth" || decodes4k144) }
-        return listOf("original") + listOf("smooth", "best", "fast").filter { it in ok }
+        val ok = f.copies.keys.filter { decodes4k && (!it.startsWith("smooth") || decodes4k144) }
+        return listOf("original") + listOf("smooth_best", "smooth", "best", "fast").filter { it in ok }
     }
 
     /**
@@ -356,7 +356,8 @@ class PcLinkRepository(
         val f = s.downloaded[aniListId]?.get(episode) ?: return null
         if (!s.play4k || !decodes4k) return "original"
         val ok = versions(aniListId, episode)
-        val order = if (screenHz >= 100 && decodes4k144) listOf("smooth", "best", "fast") else listOf("best", "fast", "smooth")
+        val order = if (screenHz >= 100 && decodes4k144) listOf("smooth_best", "smooth", "best", "fast")
+            else listOf("best", "fast", "smooth_best", "smooth")
         return order.firstOrNull { it in ok } ?: "original".also { f.size }
     }
 
