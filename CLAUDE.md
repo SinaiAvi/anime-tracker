@@ -150,5 +150,5 @@ finished-download notifications, airing parse).
 - Release build: no release keystore; `isMinifyEnabled=false`.
 
 ## Git
-Branch `anime-suite` (work) on top of `master` (original AI Studio import). Local only, no remote.
+Branch `anime-suite` (work, default on GitHub) on top of `master` (original AI Studio import). Remote: private GitHub repo `SinaiAvi/anime-tracker` (pushed as the SinaiAvi account; this PC's Git also has another saved account, so the remote URL names SinaiAvi).
 Author is set in the repo-local git config.
