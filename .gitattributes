@@ -1,0 +1,3 @@
+# keep the Gradle wrapper runnable on every machine
+gradlew text eol=lf
+*.bat text eol=crlf
