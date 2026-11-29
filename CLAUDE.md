@@ -123,6 +123,9 @@ port 9615, switched on in its Settings → Phone, QR code). Away from home: **Ta
   keyboard opens). Player: "Version" (original or a PC 4K copy; `/api/downloaded` lists `copies`,
   `PcLinkRepository.versions/pickVersion`, `&copy=`) and "Info" stats (version, size/codec/fps/bitrate, decoder,
   screen mode, frames shown/dropped, buffer); remote Info key = stats, Menu = version.
+- PC at a new address (cable → Wi-Fi, new DHCP lease): when no saved address answers, `PcLinkRepository.rediscover`
+  pings this /24 (`localPrefixes` from AnimeTrackerApp), asks each Video Capture found with the saved code, and
+  saves the one that answers first in the link (Tailscale addresses kept). Once a minute at most.
 - **Builds for devices: `$G :app:assembleHome`** (`app/build/outputs/apk/home/app-home.apk`): release speed (not
   debuggable - debug Compose lagged on the TV), signed with `debug.keystore` so it installs over debug builds.
   Debug-only switches (`debug.animetracker.*` props) are off in it.

@@ -190,10 +190,45 @@ class PcLinkRepository(
                 // address changed (left home): look again below
             }
         }
-        val (host, _) = findHost(cfg, null).getOrElse { throw unreachable(it, cfg) }
+        val (host, _) = findHost(cfg, null).getOrElse { err ->
+            if (err is PcLinkException && err.unauthorized) throw err
+            // none of the saved addresses answers: the PC may have a new address on this network (Wi-Fi instead of
+            // a cable, the router gave it another one) - look for it here and keep the new address
+            val moved = rediscover(cfg) ?: throw unreachable(err, cfg)
+            moved to cfg.name
+        }
         store.setLastHost(host)
         _state.update { it.copy(host = host) }
-        return block(cfg.baseUrl(host), cfg.token)
+        val now = store.currentConfig() ?: cfg
+        return block(now.baseUrl(host), now.token)
+    }
+
+    /** This device's home-network prefixes ("192.168.1."); set by the app (needs Android's network service). */
+    var localPrefixes: () -> List<String> = { emptyList() }
+    private var lastRediscover = 0L
+
+    /**
+     * The linked PC at a new address on this network: every Video Capture found here is asked with the saved code;
+     * the one that answers is our PC - its address is put first in the saved link. At most once a minute.
+     */
+    internal suspend fun rediscover(cfg: PcLinkConfig): String? {
+        if (now() - lastRediscover < 60_000L) return null
+        lastRediscover = now()
+        val prefixes = localPrefixes()
+        if (prefixes.isEmpty()) return null
+        for (f in discover(prefixes, cfg.port).filter { it.host !in cfg.hosts }) {
+            val ok = runCatching { api.hello(cfg.baseUrl(f.host), cfg.token) }.isSuccess
+            if (ok) {
+                // keep the newest home addresses first and the Tailscale ones; at most 6
+                val hosts = (listOf(f.host) + cfg.hosts).distinct().let { hs ->
+                    (hs.filterNot { PcLinkConfig.isTailscale(it) }.take(4) + hs.filter { PcLinkConfig.isTailscale(it) })
+                }
+                store.save(cfg.copy(hosts = hosts))
+                store.setLastHost(f.host)
+                return f.host
+            }
+        }
+        return null
     }
 
     private fun unreachable(e: Throwable, cfg: PcLinkConfig): Throwable =

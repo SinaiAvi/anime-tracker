@@ -51,12 +51,25 @@ class AppContainer(app: Application) {
 }
 
 class AnimeTrackerApp : Application() {
+    /** This device's home-network prefixes ("192.168.1."), from its IPv4 addresses (Wi-Fi / cable). */
+    fun localPrefixes(): List<String> = runCatching {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        @Suppress("DEPRECATION")
+        val nets = listOfNotNull(cm.activeNetwork) + cm.allNetworks.toList()
+        nets.distinct().flatMap { cm.getLinkProperties(it)?.linkAddresses.orEmpty() }
+            .mapNotNull { it.address as? java.net.Inet4Address }
+            .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress && it.isSiteLocalAddress }
+            .map { it.hostAddress!!.substringBeforeLast('.') + "." }
+            .distinct()
+    }.getOrDefault(emptyList())
+
     lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.pcLink.localPrefixes = { localPrefixes() }
         container.pcLink.screenHz = runCatching {
             getSystemService(android.hardware.display.DisplayManager::class.java)
                 .getDisplay(android.view.Display.DEFAULT_DISPLAY).supportedModes.maxOf { it.refreshRate }

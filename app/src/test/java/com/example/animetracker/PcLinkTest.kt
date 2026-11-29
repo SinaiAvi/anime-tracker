@@ -235,6 +235,30 @@ class PcLinkTest {
     }
 
     @Test
+    fun pcWithANewAddressOnThisNetworkIsFoundAgain() = runBlocking {
+        val store = MemStore()
+        val pc = FakePc(up = setOf(home))
+        val repo = PcLinkRepository(store, pc, scope)
+        repo.localPrefixes = { listOf("192.168.1.") }
+        assertTrue(repo.pair(cfg).isSuccess)
+        pc.up = setOf("192.168.1.57")                    // cable out, Wi-Fi in: the router gave it another address
+        assertTrue(repo.refresh())
+        assertEquals("192.168.1.57", repo.state.value.host)
+        assertEquals(listOf("192.168.1.57", home, tailscale), store.cfg.value!!.hosts)
+        assertEquals("abcdefghjkmnpqrs", store.cfg.value!!.token)
+
+        // another Video Capture on the network (not ours: our code is refused there) is never taken
+        val store2 = MemStore()
+        val other = FakePc(up = setOf(home), token = "zzzzzzzzzzzzzzzz")
+        val repo2 = PcLinkRepository(store2, other, scope)
+        repo2.localPrefixes = { listOf("192.168.1.") }
+        store2.save(cfg)
+        other.up = setOf("192.168.1.80")
+        assertFalse(repo2.refresh())
+        assertEquals(cfg.hosts, store2.cfg.value!!.hosts)
+    }
+
+    @Test
     fun tvThatCantDecode4k144AsksForTheOtherCopies() = runBlocking {
         val repo = PcLinkRepository(MemStore(), FakePc(up = setOf(home)), scope)
         assertTrue(repo.pair(cfg).isSuccess)

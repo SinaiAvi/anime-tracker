@@ -160,16 +160,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     /** Running on a TV (Android TV / Google TV): no QR scanner, no browser sign-in. */
     val isTv: Boolean = com.example.animetracker.ui.Tv.isTv(getApplication())
 
-    /** This device's home-network prefixes ("192.168.1."), from its IPv4 addresses. */
-    private fun localPrefixes(): List<String> = runCatching {
-        val cm = getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java)
-        val nets = listOfNotNull(cm.activeNetwork) + cm.allNetworks.toList()
-        nets.distinct().flatMap { cm.getLinkProperties(it)?.linkAddresses.orEmpty() }
-            .mapNotNull { it.address as? java.net.Inet4Address }
-            .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress && it.isSiteLocalAddress }
-            .map { it.hostAddress!!.substringBeforeLast('.') + "." }
-            .distinct()
-    }.getOrDefault(emptyList())
+    private fun localPrefixes(): List<String> = (getApplication<Application>() as AnimeTrackerApp).localPrefixes()
 
     fun findPcs() {
         if (_pcFind.value.searching) return
