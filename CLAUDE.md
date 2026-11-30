@@ -130,6 +130,16 @@ port 9615, switched on in its Settings → Phone, QR code). Away from home: **Ta
 - PC at a new address (cable → Wi-Fi, new DHCP lease): when no saved address answers, `PcLinkRepository.rediscover`
   pings this /24 (`localPrefixes` from AnimeTrackerApp), asks each Video Capture found with the saved code, and
   saves the one that answers first in the link (Tailscale addresses kept). Once a minute at most.
+- **Robustness (2026-12-01)**: `CrashLog.kt` - every `viewModelScope.launch(guard)` / player / appScope coroutine
+  runs under a CoroutineExceptionHandler (logs to `files/crash_log.txt`, shows a short message, app keeps running);
+  uncaught crashes are logged too. `Context.openSafely(intent)` for every external page (TVs: no browser, fewer
+  settings screens). Lazy list keys are de-duplicated. Monkey test (emulator, 4000 events): no crash / ANR.
+- **TV focus**: `Modifier.tvContentArea()` on the content next to the rail - Up/Down never exit to the tabs (only
+  Left), focus that vanishes comes back into the content. NOT `focusRestorer()`: in Compose 1.7 it crashes with
+  long lazy lists ("Release should only be called once"). TV text fields: Left/Right move on until OK.
+  My List groups start closed (`expandedGroupIds`), "Open all / Close all" button; on TV a group opens at once
+  with a fade and closes at once (height animation stuttered and let the remote land on vanishing rows), and the
+  header keeps the focus after closing.
 - **Builds for devices: `$G :app:assembleHome`** (`app/build/outputs/apk/home/app-home.apk`): release speed (not
   debuggable - debug Compose lagged on the TV), signed with `debug.keystore` so it installs over debug builds.
   Debug-only switches (`debug.animetracker.*` props) are off in it.
