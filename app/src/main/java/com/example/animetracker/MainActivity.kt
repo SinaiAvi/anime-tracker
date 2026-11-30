@@ -1,5 +1,6 @@
 package com.example.animetracker
 
+import com.example.animetracker.ui.tvContentArea
 import androidx.compose.foundation.background
 import android.content.Intent
 import android.os.Bundle
@@ -135,6 +136,7 @@ class MainActivity : ComponentActivity() {
                                 viewModel = viewModel,
                                 // TV screens: keep clear of the overscan edge
                                 modifier = Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 12.dp)
+                                    .tvContentArea()
                             )
                         }
                     } else Scaffold(

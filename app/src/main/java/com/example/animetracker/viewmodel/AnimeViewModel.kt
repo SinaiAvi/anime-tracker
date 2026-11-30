@@ -40,6 +40,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class AnimeViewModel(application: Application) : AndroidViewModel(application) {
+    /** Background work here never closes the app: errors are logged (CrashLog) and shown as a short message. */
+    private val guard = com.example.animetracker.CrashLog.guard(application, "AnimeViewModel") { _userMessage.value = it }
+
 
     private val container = (application as AnimeTrackerApp).container
     private val repository: AnimeRepository = container.repository
@@ -75,7 +78,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     /** Handles animetracker://anilist-auth#access_token=... ; returns true if it was a sign-in redirect. */
     fun handleAuthRedirect(uri: Uri?): Boolean {
         val token = AuthStore.tokenFromRedirect(uri) ?: return false
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             syncManager.signIn(token)
                 .onSuccess { _userMessage.value = "Signed in as ${it.name}. Your list is syncing." }
                 .onFailure { _userMessage.value = "Sign-in failed: ${it.message ?: "unknown error"}" }
@@ -93,7 +96,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
             syncManager.syncInBackground()
         }
         pcLink.startPolling()
-        viewModelScope.launch { runCatching { BackgroundChecks.checkAiring(getApplication()) } }
+        viewModelScope.launch(guard) { runCatching { BackgroundChecks.checkAiring(getApplication()) } }
     }
 
     fun onAppPaused() {
@@ -138,7 +141,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pairPc(cfg: PcLinkConfig) {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             _pcBusy.value = true
             pcLink.pair(cfg)
                 .onSuccess { _userMessage.value = "Linked to $it. Episodes on the PC now show ⬇." }
@@ -164,7 +167,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun findPcs() {
         if (_pcFind.value.searching) return
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             _pcFind.value = PcFind(searching = true)
             val prefixes = localPrefixes()
             // debug builds: `adb shell setprop debug.animetracker.pcport <port>` = a test PC on another port
@@ -191,7 +194,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     /** Links to [pc] by asking it: the PC shows "Allow?"; then, if this device isn't signed in, AniList from the PC. */
     fun pairByAsking(pc: PcFound) {
         if (_pcBusy.value) return
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             _pcFind.value = _pcFind.value.copy(asking = pc)
             _pcBusy.value = true
             pcLink.pairByAsking(pc, deviceName(), onWaiting = {
@@ -210,7 +213,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Sign in with the AniList account the linked PC uses (TVs have no browser for the sign-in page). */
     fun signInFromPc(quiet: Boolean = false) {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             val token = runCatching { pcLink.anilistToken() }.getOrNull()
             if (token == null) {
                 if (!quiet || !isTv) _userMessage.value = "The PC isn't signed in to AniList (or didn't answer). " +
@@ -226,14 +229,14 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlinkPc() {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             pcLink.unlink()
             _userMessage.value = "This phone is no longer linked to the PC."
         }
     }
 
     fun refreshPc() {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             _pcBusy.value = true
             pcLink.refresh(withStatus = true)
             _pcBusy.value = false
@@ -242,7 +245,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
 
     /** "Download on PC": [episodes] of [anime], or its whole season. */
     fun downloadOnPc(anime: Anime, episodes: List<Int>, season: Boolean = false) {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             _pcBusy.value = true
             pcLink.requestDownload(anime.aniListId, anime.displayTitle, episodes, season)
                 .onSuccess { _userMessage.value = it.message + if (it.asked.isNotEmpty() || it.queued) " You'll get a notification when it's ready." else "" }
@@ -256,7 +259,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
      * can't be reached, the phone's own guess (saved episode link / show link / aniplus search).
      */
     fun watchOnAniplus(context: android.content.Context, anime: Anime, episode: Int) {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             _pcBusy.value = true
             val link = if (pcState.value.linked) kotlinx.coroutines.withTimeoutOrNull(22_000L) {
                 pcLink.link(anime.aniListId, episode)
@@ -327,21 +330,21 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setNotifyDownloads(on: Boolean) {
-        viewModelScope.launch { pcLinkStore.setNotifyDownloads(on) }
+        viewModelScope.launch(guard) { pcLinkStore.setNotifyDownloads(on) }
     }
 
     fun setNotifyEpisodes(on: Boolean) {
-        viewModelScope.launch { pcLinkStore.setNotifyEpisodes(on) }
+        viewModelScope.launch(guard) { pcLinkStore.setNotifyEpisodes(on) }
     }
 
     suspend fun shouldAskNotificationPermission(): Boolean = !pcLinkStore.askedNotificationPermission()
 
     fun notificationPermissionAsked() {
-        viewModelScope.launch { pcLinkStore.setAskedNotificationPermission() }
+        viewModelScope.launch(guard) { pcLinkStore.setAskedNotificationPermission() }
     }
 
     fun signOut() {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             syncManager.signOut()
             _userMessage.value = "Signed out. Your list stays on this phone."
         }
@@ -367,7 +370,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
 
     @OptIn(FlowPreview::class)
     private fun observeHistoryQuery() {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             _historyQuery
                 .debounce(350)
                 .distinctUntilChanged()
@@ -394,7 +397,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
      * all episodes -> Completed, some -> Watching (or keeps Paused/Dropped), none -> keeps the status.
      */
     fun setProgress(anime: Anime, watched: Int, status: WatchStatus? = null) {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             val updated = repository.updateUserState(anime, prune = true) { current ->
                 val total = current.episodes
                 val count = watched.coerceIn(0, total ?: Int.MAX_VALUE)
@@ -413,7 +416,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Removes the anime from the list (and from AniList on the next sync). */
     fun removeFromList(anime: Anime) {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             val updated = repository.updateUserState(anime, prune = true) {
                 it.copy(watchedEpisodes = 0, watchStatus = null)
             }
@@ -460,8 +463,9 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     private val _myListStatusFilter = MutableStateFlow<WatchStatus?>(null)
     val myListStatusFilter: StateFlow<WatchStatus?> = _myListStatusFilter.asStateFlow()
 
-    private val _collapsedGroupIds = MutableStateFlow<Set<String>>(emptySet())
-    val collapsedGroupIds: StateFlow<Set<String>> = _collapsedGroupIds.asStateFlow()
+    /** My List groups that are OPEN (empty = every group starts closed: quick to move through, esp. on a TV). */
+    private val _expandedGroupIds = MutableStateFlow<Set<String>>(emptySet())
+    val expandedGroupIds: StateFlow<Set<String>> = _expandedGroupIds.asStateFlow()
 
     private val _detailsError = MutableStateFlow<String?>(null)
     val detailsError: StateFlow<String?> = _detailsError.asStateFlow()
@@ -491,7 +495,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     /** Whenever the set of shows on the list changes, load AniList relation data for grouping. */
     @OptIn(FlowPreview::class)
     private fun observeFranchises() {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             repository.getSavedAnimeFlow()
                 .map { list -> list.filter { it.isTracked }.map { it.aniListId }.toSet() }
                 .distinctUntilChanged()
@@ -542,7 +546,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     fun loadTrending() {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             _isTrendingLoading.value = true
             _trendingError.value = null
             try {
@@ -559,7 +563,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
 
     @OptIn(FlowPreview::class)
     private fun observeSearchQuery() {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             _searchQuery
                 .debounce(300) // Much more responsive to spelling
                 .distinctUntilChanged()
@@ -599,9 +603,17 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
         _myListStatusFilter.value = status
     }
 
+    fun expandAllGroups(groupIds: Collection<String>) {
+        _expandedGroupIds.value = groupIds.toSet()
+    }
+
+    fun collapseAllGroups() {
+        _expandedGroupIds.value = emptySet()
+    }
+
     fun toggleGroupExpanded(groupId: String) {
-        val current = _collapsedGroupIds.value
-        _collapsedGroupIds.value = if (current.contains(groupId)) {
+        val current = _expandedGroupIds.value
+        _expandedGroupIds.value = if (current.contains(groupId)) {
             current - groupId
         } else {
             current + groupId
@@ -609,7 +621,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadAnimeDetails(aniListId: Int) {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             _isDetailsLoading.value = true
             _potentialWatchLink.value = null
             _detailsError.value = null
@@ -681,7 +693,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     fun decrementEpisode(anime: Anime) = stepEpisode(anime, -1)
 
     private fun stepEpisode(anime: Anime, delta: Int) {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             val wasTracked = repository.getLocalAnime(anime.aniListId)?.watchStatus != null
             // One transaction, based on the stored count: rapid taps can no longer overwrite each other.
             val updated = repository.stepEpisode(anime, delta)
@@ -693,7 +705,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateStatus(anime: Anime, status: WatchStatus?) {
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             val wasTracked = repository.getLocalAnime(anime.aniListId)?.watchStatus != null
             val updated = repository.updateUserState(anime, prune = true) { it.copy(watchStatus = status) }
             refreshSelected(anime.aniListId, updated)
@@ -744,7 +756,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun confirmWatchUrl(url: String, confidence: Double) {
         val current = _selectedAnime.value ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             val updated = repository.updateUserState(current, prune = false) {
                 it.copy(watchUrl = url, watchLinkConfidence = confidence)
             }
@@ -759,7 +771,7 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateCustomWatchUrls(watchUrl: String?, episodeUrl: String?) {
         val current = _selectedAnime.value ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             val updated = repository.updateUserState(current, prune = false) {
                 it.copy(watchUrl = watchUrl, episodeUrl = episodeUrl, watchLinkConfidence = 1.0)
             }

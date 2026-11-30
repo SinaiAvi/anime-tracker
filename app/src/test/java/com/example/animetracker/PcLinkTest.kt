@@ -270,6 +270,16 @@ class PcLinkTest {
     }
 
     @Test
+    fun theAddressUsedIsShownAfterARestart() = runBlocking {
+        val store = MemStore()
+        store.save(cfg)
+        store.setLastHost(home)                           // app restarted: the last working address is known
+        val repo = PcLinkRepository(store, FakePc(up = setOf(home)), scope)
+        assertTrue(repo.refresh())
+        assertEquals(home, repo.state.value.host)         // "Connected via 192.168.1.20", not "via null"
+    }
+
+    @Test
     fun wrongCodeIsNotSaved() = runBlocking {
         val store = MemStore()
         val repo = PcLinkRepository(store, FakePc(up = setOf(home)), scope)

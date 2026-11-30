@@ -3,10 +3,14 @@ package com.example.animetracker.ui
 import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -55,6 +59,9 @@ fun rememberTvField(): TvField {
             when (e.key) {
                 Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
                 Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
+                // TV, before OK: Left / Right go to the next control (e.g. the tabs), not the text cursor
+                Key.DirectionLeft -> if (tv && !editing) focus.moveFocus(FocusDirection.Left) else false
+                Key.DirectionRight -> if (tv && !editing) focus.moveFocus(FocusDirection.Right) else false
                 Key.DirectionCenter, Key.Enter, Key.NumPadEnter ->
                     if (tv && !editing) {
                         editing = true
@@ -65,4 +72,43 @@ fun rememberTvField(): TvField {
             }
         }
     return TvField(readOnly = tv && !editing, modifier = m)
+}
+
+/**
+ * The TV's content area (everything right of the tab rail). Up / Down never leave it - at the end of a list, or
+ * while the list is still drawing the next rows after a fast scroll, the focus stays put instead of jumping to the
+ * tabs; only Left goes to the rail. If the focused item disappears (a group collapsed, the screen changed), the
+ * focus comes back into the content (the first item on screen) instead of the tabs.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+fun Modifier.tvContentArea(): Modifier = composed {
+    val requester = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var hadFocus by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var leftAt by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0L) }
+    this
+        .onPreviewKeyEvent { e ->
+            if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft) leftAt = System.currentTimeMillis()
+            false
+        }
+        .onFocusChanged { st ->
+            val lost = hadFocus && !st.hasFocus
+            hadFocus = st.hasFocus
+            if (lost && System.currentTimeMillis() - leftAt > 600) {
+                // not a Left press to the tabs: the focused item went away - back into the content
+                scope.launch {
+                    delay(60)
+                    runCatching { requester.requestFocus() }
+                }
+            }
+        }
+        .focusRequester(requester)
+        // (no focusRestorer(): in Compose 1.7 it crashes with long lazy lists - "Release should only be called once")
+        .focusProperties {
+            exit = { dir ->
+                if (dir == FocusDirection.Left) androidx.compose.ui.focus.FocusRequester.Default
+                else androidx.compose.ui.focus.FocusRequester.Cancel
+            }
+        }
+        .focusGroup()
 }

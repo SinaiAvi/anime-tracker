@@ -183,7 +183,9 @@ class PcLinkRepository(
         val preferred = _state.value.host ?: store.lastHost()
         if (preferred != null && preferred in cfg.hosts) {
             try {
-                return block(cfg.baseUrl(preferred), cfg.token)
+                return block(cfg.baseUrl(preferred), cfg.token).also {
+                    if (_state.value.host != preferred) _state.update { s -> s.copy(host = preferred) }
+                }
             } catch (e: PcLinkException) {
                 if (e.unauthorized) throw e
             } catch (e: java.io.IOException) {

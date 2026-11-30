@@ -1,5 +1,6 @@
 package com.example.animetracker.ui.screens
 
+import com.example.animetracker.openSafely
 import com.example.animetracker.ui.rememberTvField
 import android.Manifest
 import android.content.Intent
@@ -281,8 +282,9 @@ private fun TailscaleCard() {
                 "If the phone still can't connect, allow Video Capture in Windows Firewall for public networks too.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://play.google.com/store/apps/details?id=com.tailscale.ipn")))
+                    context.openSafely(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://play.google.com/store/apps/details?id=com.tailscale.ipn")),
+                        "No Play Store here - search for Tailscale in this device's app store.")
                 }) { Text("Tailscale on Play Store") }
             }
         }
@@ -314,8 +316,9 @@ private fun NotificationsCard(viewModel: AnimeViewModel) {
             Muted("Android may announce new episodes up to an hour after 08:00 / 20:00. To get them on time, allow " +
                 "\"Alarms & reminders\" for this app.")
             OutlinedButton(onClick = {
-                context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                    Uri.parse("package:" + context.packageName)))
+                context.openSafely(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:" + context.packageName)),
+                    "This device has no \"Alarms & reminders\" setting - new episodes are announced within the hour.")
             }) { Text("Allow alarms & reminders") }
         }
         if (!allowed) {
@@ -323,8 +326,9 @@ private fun NotificationsCard(viewModel: AnimeViewModel) {
                 color = MaterialTheme.colorScheme.error)
             OutlinedButton(onClick = {
                 if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
-                else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                else context.openSafely(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                    "Open the device's Settings → Apps → Anime Tracker → Notifications.")
             }) { Text("Allow notifications") }
         }
     }

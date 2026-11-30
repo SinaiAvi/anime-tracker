@@ -107,7 +107,7 @@ fun HistoryScreen(
         }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-            items(results, key = { it.aniListId }) { anime ->
+            items(results.distinctBy { it.aniListId }, key = { it.aniListId }) { anime ->
                 HistoryRow(
                     anime = anime,
                     onOpen = { onAnimeClick(anime.aniListId) },

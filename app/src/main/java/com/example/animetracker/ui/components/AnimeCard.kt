@@ -1,5 +1,6 @@
 package com.example.animetracker.ui.components
 
+import com.example.animetracker.openSafely
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -239,12 +240,8 @@ fun AnimeCard(
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(MaterialTheme.colorScheme.primary)
                                     .clickable {
-                                        try {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(activeUrl))
-                                            context.startActivity(intent)
-                                        } catch (e: Throwable) {
-                                            // Handle case where no browser is available or intent errors
-                                        }
+                                        context.openSafely(Intent(Intent.ACTION_VIEW, Uri.parse(activeUrl)),
+                                            "No web browser on this device - use \"Play from PC\" on the show page.")
                                     }
                                     .padding(horizontal = 8.dp)
                                     .testTag("anime_card_watch_direct_${anime.aniListId}")

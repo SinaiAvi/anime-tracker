@@ -1,5 +1,7 @@
 package com.example.animetracker.ui.screens
 
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +59,7 @@ fun MyListScreen(
     val groupedList by viewModel.savedGroupedAnime.collectAsState()
     val myListQuery by viewModel.myListSearchQuery.collectAsState()
     val selectedStatus by viewModel.myListStatusFilter.collectAsState()
-    val collapsedGroups by viewModel.collapsedGroupIds.collectAsState()
+    val expandedGroups by viewModel.expandedGroupIds.collectAsState()
     val pcLinked = viewModel.pcState.collectAsState().value.linked
 
     Column(
@@ -142,6 +144,24 @@ fun MyListScreen(
                         modifier = Modifier.testTag("status_chip_${status.name}")
                     )
                 }
+                // groups start closed; one button opens / closes them all (fast to move through on a TV)
+                item {
+                    val anyOpen = groupedList.any { expandedGroups.contains(it.groupId) }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            if (anyOpen) viewModel.collapseAllGroups()
+                            else viewModel.expandAllGroups(groupedList.map { it.groupId })
+                        },
+                        modifier = Modifier.testTag("groups_open_close_all")
+                    ) {
+                        Icon(
+                            if (anyOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = null
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (anyOpen) "Close all" else "Open all")
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -198,8 +218,8 @@ fun MyListScreen(
                     .testTag("mylist_grouped_seasons")
             ) {
                 item(key = "header") { header() }
-                items(groupedList, key = { it.groupId }) { group ->
-                    val isCollapsed = collapsedGroups.contains(group.groupId)
+                items(groupedList.distinctBy { it.groupId }, key = { "g_" + it.groupId }) { group ->
+                    val isCollapsed = !expandedGroups.contains(group.groupId)
                     SeasonGroupCard(
                         group = group,
                         expanded = !isCollapsed,

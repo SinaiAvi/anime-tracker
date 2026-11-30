@@ -1,5 +1,6 @@
 package com.example.animetracker.ui.screens
 
+import com.example.animetracker.openSafely
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -195,7 +196,7 @@ fun AnimeDetailsScreen(
                             state = pcState,
                             busy = pcBusy,
                             onPlay = { ep ->
-                                viewModel.pcPlayIntent(context, currentAnime, ep)?.let { context.startActivity(it) }
+                                viewModel.pcPlayIntent(context, currentAnime, ep)?.let { context.openSafely(it) }
                             },
                             onDownload = { eps, season -> viewModel.downloadOnPc(currentAnime, eps, season) },
                             onRetry = { viewModel.refreshPc() },

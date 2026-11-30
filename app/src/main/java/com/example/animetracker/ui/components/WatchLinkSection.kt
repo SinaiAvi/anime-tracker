@@ -1,5 +1,6 @@
 package com.example.animetracker.ui.components
 
+import com.example.animetracker.openSafely
 import com.example.animetracker.ui.rememberTvField
 import android.content.Intent
 import android.net.Uri
@@ -113,10 +114,8 @@ fun WatchLinkSection(
                         if (!anime.episodeUrl.isNullOrBlank()) {
                             Button(
                                 onClick = {
-                                    try {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(anime.episodeUrl))
-                                        context.startActivity(intent)
-                                    } catch (e: Throwable) {}
+                                    context.openSafely(Intent(Intent.ACTION_VIEW, Uri.parse(anime.episodeUrl)),
+                                        "No web browser on this device to open the episode page.")
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
@@ -144,10 +143,8 @@ fun WatchLinkSection(
                         if (!anime.watchUrl.isNullOrBlank()) {
                             OutlinedButton(
                                 onClick = {
-                                    try {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(anime.watchUrl))
-                                        context.startActivity(intent)
-                                    } catch (e: Throwable) {}
+                                    context.openSafely(Intent(Intent.ACTION_VIEW, Uri.parse(anime.watchUrl)),
+                                        "No web browser on this device to open the show page.")
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier

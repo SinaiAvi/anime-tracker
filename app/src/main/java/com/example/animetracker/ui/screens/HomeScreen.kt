@@ -125,7 +125,7 @@ fun HomeScreen(
                         .weight(1f)
                         .testTag("trending_list")
                 ) {
-                    items(trendingList, key = { it.aniListId }) { anime ->
+                    items(trendingList.distinctBy { it.aniListId }, key = { it.aniListId }) { anime ->
                         AnimeCard(
                             anime = anime,
                             onClick = { onAnimeClick(anime.aniListId) },
@@ -209,7 +209,7 @@ fun HomeScreen(
                         .weight(1f)
                         .testTag("search_results_list")
                 ) {
-                    items(searchList, key = { it.aniListId }) { anime ->
+                    items(searchList.distinctBy { it.aniListId }, key = { it.aniListId }) { anime ->
                         AnimeCard(
                             anime = anime,
                             onClick = { onAnimeClick(anime.aniListId) },

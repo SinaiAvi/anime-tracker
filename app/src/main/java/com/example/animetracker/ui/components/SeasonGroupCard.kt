@@ -1,5 +1,6 @@
 package com.example.animetracker.ui.components
 
+import androidx.compose.ui.focus.focusRequester
 import com.example.animetracker.data.franchise.FranchiseItem
 
 import androidx.compose.animation.AnimatedVisibility
@@ -53,7 +54,11 @@ fun SeasonGroupCard(
     modifier: Modifier = Modifier
 ) {
     val pcNew = group.seasons.sumOf { s -> pcBadge(s)?.substringAfter(" · ", "")?.substringBefore(" new")?.toIntOrNull() ?: 0 }
-    val arrowRotation by animateFloatAsState(targetValue = if (expanded) 180f else 0f)
+    val tv = com.example.animetracker.ui.Tv.isTv(androidx.compose.ui.platform.LocalContext.current)
+    val arrowRotation by animateFloatAsState(targetValue = if (expanded) 180f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(if (tv) 120 else 220))
+    // TV: after closing a group the remote stays on its header (Down = the next group, no jump)
+    val headerFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
 
     Card(
         modifier = modifier
@@ -70,7 +75,11 @@ fun SeasonGroupCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onToggleExpand() }
+                    .focusRequester(headerFocus)
+                    .clickable {
+                        onToggleExpand()
+                        if (tv) runCatching { headerFocus.requestFocus() }
+                    }
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -128,7 +137,24 @@ fun SeasonGroupCard(
             }
 
             // Expanded seasons listing
-            AnimatedVisibility(visible = expanded) {
+            // short eased slide + fade (the default spring re-lays the whole list out for longer - laggy on a TV)
+            AnimatedVisibility(
+                visible = expanded,
+                // TV: open at once and fade in, close at once - animating the height re-lays the whole list out
+                // every frame (stutters on a TV chip) and a closing group's rows could take the remote's focus
+                enter = if (tv) androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150))
+                else androidx.compose.animation.expandVertically(
+                    animationSpec = androidx.compose.animation.core.tween(220,
+                        easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    expandFrom = Alignment.Top
+                ) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180, delayMillis = 40)),
+                exit = if (tv) androidx.compose.animation.ExitTransition.None
+                else androidx.compose.animation.shrinkVertically(
+                    animationSpec = androidx.compose.animation.core.tween(180,
+                        easing = androidx.compose.animation.core.FastOutLinearInEasing),
+                    shrinkTowards = Alignment.Top
+                ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

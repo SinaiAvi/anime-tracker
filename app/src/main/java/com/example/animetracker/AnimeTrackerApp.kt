@@ -20,7 +20,8 @@ import kotlinx.coroutines.flow.first
 
 /** App-wide singletons (one database, one API client, one sync manager for all screens). */
 class AppContainer(app: Application) {
-    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default +
+        com.example.animetracker.CrashLog.guard(app, "appScope"))
     val database: AnimeDatabase = AnimeDatabase.getDatabase(app)
     val api: AniListApi = AniListApi.create()
     val repository = AnimeRepositoryImpl(api, database)
@@ -68,6 +69,7 @@ class AnimeTrackerApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         container = AppContainer(this)
         container.pcLink.localPrefixes = { localPrefixes() }
         container.pcLink.screenHz = runCatching {

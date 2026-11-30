@@ -242,7 +242,7 @@ class PcPlayerActivity : ComponentActivity() {
         if (dur <= 0) return
         if (!segmentsAsked) {
             segmentsAsked = true
-            lifecycleScope.launch {
+            lifecycleScope.launch(com.example.animetracker.CrashLog.guard(this, "player")) {
                 segments = pcLink.intro(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0), dur / 1000.0)
             }
         }
@@ -386,7 +386,7 @@ class PcPlayerActivity : ComponentActivity() {
         // resume where it was stopped last - here or on the PC (asked first, ~3 s at most)
         val localMs = prefs.getLong(key, 0L)
         val localAt = prefs.getLong("$key:t", 0L)
-        lifecycleScope.launch {
+        lifecycleScope.launch(com.example.animetracker.CrashLog.guard(this, "player")) {
             val pc = kotlinx.coroutines.withTimeoutOrNull(3_000L) {
                 pcLink.position(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0))
             }
@@ -427,7 +427,7 @@ class PcPlayerActivity : ComponentActivity() {
     private fun markWatched(aniListId: Int, episode: Int) {
         if (aniListId <= 0 || episode <= 0) return
         val repo = (application as AnimeTrackerApp).container.repository
-        lifecycleScope.launch {
+        lifecycleScope.launch(com.example.animetracker.CrashLog.guard(this, "player")) {
             val anime = repo.getLocalAnime(aniListId) ?: return@launch
             if (anime.watchedEpisodes >= episode) return@launch
             repo.updateUserState(anime, prune = false) { cur ->
