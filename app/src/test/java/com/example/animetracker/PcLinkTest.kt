@@ -16,6 +16,7 @@ import com.example.animetracker.data.pclink.PcPairState
 import com.example.animetracker.data.pclink.PcLinkRepository
 import com.example.animetracker.data.pclink.PcLinkStore
 import com.example.animetracker.data.pclink.PcStatus
+import com.example.animetracker.data.pclink.QueuedPosition
 import com.example.animetracker.data.pclink.Requested
 import com.example.animetracker.domain.model.Anime
 import com.example.animetracker.player.PcPlayerActivity
@@ -56,6 +57,15 @@ private class MemStore : PcLinkStore(null) {
     override suspend fun setLastHost(host: String) { this.host = host }
     override suspend fun requested() = req
     override suspend fun setRequested(list: List<Requested>) { req = list }
+    var positions = listOf<QueuedPosition>()
+    override suspend fun queuedPositions() = positions
+    override suspend fun setQueuedPositions(list: List<QueuedPosition>) { positions = list }
+    var who = ""
+    var names = listOf<String>()
+    override suspend fun watcher() = who
+    override suspend fun setWatcher(who: String) { this.who = who }
+    override suspend fun profiles() = names
+    override suspend fun setProfiles(names: List<String>) { this.names = names }
 }
 
 /** A PC reachable only at [up]; [token] must match. */
@@ -105,6 +115,15 @@ private class FakePc(var up: Set<String>, val token: String = "abcdefghjkmnpqrs"
             "animetracker://pc-link?n=MY-PC&p=9615&h=10.9.9.9,100.101.102.103&t=$token") else PcPairState(answer, null)
     }
     override suspend fun anilistToken(base: String, token: String): String? { check(base, token); return anilist }
+
+    val positions = mutableListOf<String>()
+    override suspend fun setPosition(base: String, token: String, aniListId: Int, episode: Int, posSec: Double,
+                                     durSec: Double, final: Boolean, who: String, at: Long) {
+        check(base, token)
+        positions += "$aniListId/$episode@${posSec.toInt()} who=$who late=${at > 0}"
+    }
+    var household = listOf("Avi", "Dana")
+    override suspend fun profiles(base: String, token: String): List<String> { check(base, token); return household }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -204,6 +223,42 @@ class PcLinkTest {
         assertFalse(repo.refresh())
         assertFalse(repo.state.value.connected)
         assertTrue(repo.state.value.error!!.contains("MY-PC"))
+    }
+
+    @Test
+    fun positionsWhileThePcIsAwayAreKeptAndSentLater() = runBlocking {
+        val store = MemStore()
+        val pc = FakePc(up = setOf(home))
+        val repo = PcLinkRepository(store, pc, scope)
+        assertTrue(repo.pair(cfg).isSuccess)
+        repo.sendPosition(7, 2, 60_000, 1_400_000, false, "Avi+Dana")
+        assertEquals(listOf("7/2@60 who=Avi+Dana late=false"), pc.positions)   // reachable: sent at once
+
+        pc.up = emptySet()                                // the PC is off: kept (the newest per episode)
+        repo.sendPosition(7, 2, 300_000, 1_400_000, false)
+        repo.sendPosition(7, 2, 1_300_000, 1_400_000, true, "Dana")
+        repo.sendPosition(7, 3, 10_000, 1_400_000, true)
+        assertEquals(listOf("7/2@1300", "7/3@10"), store.positions.map { "${it.aniListId}/${it.episode}@${it.posSec.toInt()}" })
+        assertEquals(QueuedPosition(7, 2, 1300.0, 1400.0, true, store.positions[0].at, "Dana"),
+            QueuedPosition.decode(store.positions[0].encode()))
+
+        pc.up = setOf(home)                               // back: sent with their own time, then forgotten
+        assertTrue(repo.refresh())
+        assertEquals(listOf("7/2@1300 who=Dana late=true", "7/3@10 who= late=true"), pc.positions.drop(1))
+        assertTrue(store.positions.isEmpty())
+    }
+
+    @Test
+    fun householdNamesFromThePcAndKeptForWhenItIsAway() = runBlocking {
+        val store = MemStore()
+        val pc = FakePc(up = setOf(home))
+        val repo = PcLinkRepository(store, pc, scope)
+        assertTrue(repo.pair(cfg).isSuccess)
+        assertEquals(listOf("Avi", "Dana"), repo.profiles())
+        pc.up = emptySet()
+        assertEquals(listOf("Avi", "Dana"), repo.profiles())   // the last names known
+        repo.setWatcher("Avi+Dana")
+        assertEquals("Avi+Dana", repo.watcher())
     }
 
     @Test

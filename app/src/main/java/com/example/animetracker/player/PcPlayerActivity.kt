@@ -63,6 +63,8 @@ class PcPlayerActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
     private var marked = false
     private var lastSent = 0L
+    /** TV: who's watching ("Avi", "Dana", "Avi+Dana") - goes to the PC with the position (its watch log). */
+    private var who = ""
     private val pcLink by lazy { (application as AnimeTrackerApp).container.pcLink }
     private val handler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("pc_player", MODE_PRIVATE) }
@@ -332,6 +334,7 @@ class PcPlayerActivity : ComponentActivity() {
             add("Version") { chooseVersion() }
         }
         setContentView(root)
+        askWhoIsWatching()
 
         val http = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(mapOf("Authorization" to "Bearer $token"))
@@ -378,7 +381,8 @@ class PcPlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_ENDED) {
                     if (!nextCancelled && nextEpisode() != null) handler.post { playNext() }
                     check()
-                    pcLink.sendPosition(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0), p.duration, p.duration, true)
+                    pcLink.sendPosition(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0), p.duration, p.duration, true,
+                        who)
                     prefs.edit().remove(key).apply()
                 }
             }
@@ -415,12 +419,38 @@ class PcPlayerActivity : ComponentActivity() {
             val now = System.currentTimeMillis()
             if (pos > 5_000L && (final || (p.isPlaying && now - lastSent >= 15_000L))) {
                 lastSent = now
-                pcLink.sendPosition(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0), pos, dur, final)
+                pcLink.sendPosition(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0), pos, dur, final, who)
             }
         }
         if (!marked && dur > 0 && isWatched(pos, dur)) {
             marked = true
             markWatched(intent.getIntExtra(ID, 0), intent.getIntExtra(EP, 0))
+        }
+    }
+
+    /**
+     * TV only: "Who's watching?" - the household's names (the PC's Netflix profiles) and "Together". The last choice
+     * is ready under OK, so one press goes on; the video already plays meanwhile.
+     */
+    private fun askWhoIsWatching() {
+        if (!com.example.animetracker.ui.Tv.isTv(this)) return
+        lifecycleScope.launch(com.example.animetracker.CrashLog.guard(this, "who")) {
+            val names = pcLink.profiles()
+            who = pcLink.watcher()
+            if (names.isEmpty() || isFinishing) return@launch
+            val choices = names + if (names.size > 1) listOf("Together") else emptyList()
+            val values = names + if (names.size > 1) listOf(names.joinToString("+")) else emptyList()
+            val current = values.indexOf(who).coerceAtLeast(0)
+            android.app.AlertDialog.Builder(this@PcPlayerActivity)
+                .setTitle("Who's watching?")
+                .setSingleChoiceItems(choices.toTypedArray(), current) { d, i ->
+                    who = values[i]
+                    lifecycleScope.launch { pcLink.setWatcher(who) }
+                    d.dismiss()
+                }
+                .setOnCancelListener { lifecycleScope.launch { pcLink.setWatcher(who.ifEmpty { values[current] }) } }
+                .show()
+            if (who.isEmpty()) who = values[current]
         }
     }
 

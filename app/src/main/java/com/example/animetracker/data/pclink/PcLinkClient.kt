@@ -72,7 +72,9 @@ interface PcApi {
     suspend fun position(base: String, token: String, aniListId: Int, episode: Int): PcPosition =
         PcPosition(0.0, 0.0, 0, false)
     suspend fun setPosition(base: String, token: String, aniListId: Int, episode: Int, posSec: Double, durSec: Double,
-                            final: Boolean) {}
+                            final: Boolean, who: String = "", at: Long = 0L) {}
+    /** The household's names (the PC's Netflix profiles, same-name ones as one) for the TV's "Who's watching?". */
+    suspend fun profiles(base: String, token: String): List<String> = emptyList()
     suspend fun link(base: String, token: String, aniListId: Int, episode: Int): PcEpisodeLink =
         PcEpisodeLink("", false, "")
     suspend fun intro(base: String, token: String, aniListId: Int, episode: Int, lengthSec: Double): List<PcSegment> =
@@ -176,9 +178,17 @@ class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
     }
 
     override suspend fun setPosition(base: String, token: String, aniListId: Int, episode: Int, posSec: Double,
-                                     durSec: Double, final: Boolean) {
-        call(base, token, "/api/position", JSONObject().put("id", aniListId).put("ep", episode)
-            .put("pos", posSec).put("dur", durSec).put("final", final))
+                                     durSec: Double, final: Boolean, who: String, at: Long) {
+        val body = JSONObject().put("id", aniListId).put("ep", episode)
+            .put("pos", posSec).put("dur", durSec).put("final", final)
+        if (who.isNotEmpty()) body.put("who", who)
+        if (at > 0) body.put("at", at)
+        call(base, token, "/api/position", body)
+    }
+
+    override suspend fun profiles(base: String, token: String): List<String> {
+        val a = call(base, token, "/api/profiles").optJSONArray("names") ?: return emptyList()
+        return (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
     }
 
     override suspend fun link(base: String, token: String, aniListId: Int, episode: Int): PcEpisodeLink {

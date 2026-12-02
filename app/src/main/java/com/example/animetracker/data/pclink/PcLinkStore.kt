@@ -35,6 +35,25 @@ data class Requested(val aniListId: Int, val episode: Int, val title: String, va
     }
 }
 
+/**
+ * Where the player stopped, for the PC, while it couldn't be reached; [at] = when (ms), [who] = who watched (TV).
+ * Only the newest one per episode is kept.
+ */
+data class QueuedPosition(val aniListId: Int, val episode: Int, val posSec: Double, val durSec: Double,
+                          val final: Boolean, val at: Long, val who: String = "") {
+    fun encode() = "$aniListId|$episode|$posSec|$durSec|${if (final) 1 else 0}|$at|${who.replace('|', '/')}"
+
+    companion object {
+        fun decode(s: String): QueuedPosition? {
+            val p = s.split('|', limit = 7)
+            if (p.size < 6) return null
+            return QueuedPosition(p[0].toIntOrNull() ?: return null, p[1].toIntOrNull() ?: return null,
+                p[2].toDoubleOrNull() ?: 0.0, p[3].toDoubleOrNull() ?: 0.0, p[4] == "1", p[5].toLongOrNull() ?: 0L,
+                p.getOrElse(6) { "" })
+        }
+    }
+}
+
 /** Pairing (address/code - excluded from backups like the AniList token), asked-for episodes, notification switches. */
 open class PcLinkStore(context: Context?) {
     private val store = context?.applicationContext?.pcLinkDataStore
@@ -70,6 +89,21 @@ open class PcLinkStore(context: Context?) {
     suspend fun airingCheckedUntil(): Long = store?.data?.first()?.get(AIRING_UNTIL) ?: 0L
     suspend fun setAiringCheckedUntil(t: Long) { store?.edit { it[AIRING_UNTIL] = t } }
 
+    /** Player positions the PC didn't get (it was off / away): sent when it answers. See [QueuedPosition]. */
+    open suspend fun queuedPositions(): List<QueuedPosition> =
+        store?.data?.first()?.get(POSITIONS).orEmpty().mapNotNull { QueuedPosition.decode(it) }
+
+    open suspend fun setQueuedPositions(list: List<QueuedPosition>) {
+        store?.edit { it[POSITIONS] = list.map { q -> q.encode() }.toSet() }
+    }
+
+    /** TV: who is watching ("Avi", "Dana", "Avi+Dana" = together; "" = not asked) and the household's names. */
+    open suspend fun watcher(): String = store?.data?.first()?.get(WATCHER) ?: ""
+    open suspend fun setWatcher(who: String) { store?.edit { it[WATCHER] = who } }
+    open suspend fun profiles(): List<String> =
+        store?.data?.first()?.get(PROFILES)?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
+    open suspend fun setProfiles(names: List<String>) { store?.edit { it[PROFILES] = names.joinToString("\n") } }
+
     suspend fun askedNotificationPermission(): Boolean = store?.data?.first()?.get(ASKED_PERMISSION) ?: false
     suspend fun setAskedNotificationPermission() { store?.edit { it[ASKED_PERMISSION] = true } }
 
@@ -81,5 +115,8 @@ open class PcLinkStore(context: Context?) {
         private val NOTIFY_AIRING = booleanPreferencesKey("notify_airing")
         private val AIRING_UNTIL = longPreferencesKey("airing_until")
         private val ASKED_PERMISSION = booleanPreferencesKey("asked_permission")
+        private val POSITIONS = stringSetPreferencesKey("queued_positions")
+        private val WATCHER = stringPreferencesKey("watcher")
+        private val PROFILES = stringPreferencesKey("profiles")
     }
 }

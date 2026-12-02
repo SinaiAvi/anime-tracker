@@ -246,6 +246,7 @@ class PcLinkRepository(
         _state.update { it.copy(checking = true) }
         return try {
             sendQueued()
+            runCatching { sendQueuedPositions() }
             val d = withPc { base, token -> api.downloaded(base, token) }
             val status = if (withStatus) runCatching { withPc { b, t -> api.status(b, t) } }.getOrNull() else null
             val finished = settleRequests(d)
@@ -340,14 +341,44 @@ class PcLinkRepository(
     suspend fun position(aniListId: Int, episode: Int): PcPosition? =
         runCatching { withPc { b, t -> api.position(b, t, aniListId, episode) } }.getOrNull()
 
-    /** Tell the PC where the phone's player is (fire and forget; [final] = stopped, the PC saves it). */
-    fun sendPosition(aniListId: Int, episode: Int, posMs: Long, durMs: Long, final: Boolean) {
+    /**
+     * Tell the PC where the phone's player is ([final] = stopped, the PC saves it). Not reachable (no PC / away
+     * without Tailscale): kept and sent with its own time as soon as the PC answers - nothing watched is lost.
+     */
+    fun sendPosition(aniListId: Int, episode: Int, posMs: Long, durMs: Long, final: Boolean, who: String = "") {
+        val q = QueuedPosition(aniListId, episode, posMs / 1000.0, durMs / 1000.0, final, now(), who)
         scope.launch {
-            runCatching {
-                withPc { b, t -> api.setPosition(b, t, aniListId, episode, posMs / 1000.0, durMs / 1000.0, final) }
-            }
+            val ok = runCatching {
+                withPc { b, t -> api.setPosition(b, t, aniListId, episode, q.posSec, q.durSec, final, who) }
+            }.isSuccess
+            if (!ok) queuePosition(q)
         }
     }
+
+    private val positionsLock = Mutex()
+
+    internal suspend fun queuePosition(q: QueuedPosition) = positionsLock.withLock {
+        val rest = store.queuedPositions().filterNot { it.aniListId == q.aniListId && it.episode == q.episode }
+        store.setQueuedPositions((rest + q).sortedBy { it.at }.takeLast(200))
+    }
+
+    /** Positions from while the PC was away, oldest first; each forgotten once the PC has it. */
+    private suspend fun sendQueuedPositions() = positionsLock.withLock {
+        for (q in store.queuedPositions().sortedBy { it.at }) {
+            withPc { b, t -> api.setPosition(b, t, q.aniListId, q.episode, q.posSec, q.durSec, q.final, q.who, q.at) }
+            store.setQueuedPositions(store.queuedPositions().filterNot { it == q })
+        }
+    }
+
+    /** The household's names for "Who's watching?" (from the PC; the last ones known when it's away). */
+    suspend fun profiles(): List<String> {
+        val fresh = runCatching { withPc { b, t -> api.profiles(b, t) } }.getOrNull()
+        if (!fresh.isNullOrEmpty()) store.setProfiles(fresh)
+        return fresh?.takeIf { it.isNotEmpty() } ?: store.profiles()
+    }
+
+    suspend fun watcher(): String = store.watcher()
+    suspend fun setWatcher(who: String) = store.setWatcher(who)
 
     /** The exact aniplus page from the PC (null = PC not reachable: use the phone's own guess). */
     suspend fun link(aniListId: Int, episode: Int): PcEpisodeLink? =
