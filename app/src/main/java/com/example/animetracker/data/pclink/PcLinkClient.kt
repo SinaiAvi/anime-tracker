@@ -75,6 +75,8 @@ interface PcApi {
                             final: Boolean, who: String = "", at: Long = 0L) {}
     /** The household's names (the PC's Netflix profiles, same-name ones as one) for the TV's "Who's watching?". */
     suspend fun profiles(base: String, token: String): List<String> = emptyList()
+    /** A torrent link: the PC checks that it's free to share and downloads it. Returns what it says. */
+    suspend fun sendLink(base: String, token: String, link: String): String = throw PcLinkException("not supported")
     /** Videos on the PC that can be deleted / delete those (by id). */
     suspend fun cleanList(base: String, token: String): PcCleanList = PcCleanList(emptyList(), emptyList())
     suspend fun clean(base: String, token: String, ids: List<String>, onlyCopies: Boolean, forever: Boolean): PcCleanResult =
@@ -193,6 +195,9 @@ class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
         if (at > 0) body.put("at", at)
         call(base, token, "/api/position", body)
     }
+
+    override suspend fun sendLink(base: String, token: String, link: String): String =
+        call(base, token, "/api/torrent", JSONObject().put("link", link), patient).optString("message")
 
     override suspend fun cleanList(base: String, token: String) = PcClean.parseList(call(base, token, "/api/clean"))
 

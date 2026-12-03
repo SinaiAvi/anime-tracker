@@ -163,6 +163,23 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    /** A torrent link (typed here, or a magnet tapped in the phone's browser): the PC downloads it. */
+    fun sendLinkToPc(link: String) {
+        if (link.isBlank()) return
+        _userMessage.value = "Sent to the PC - it's checking the link…"
+        viewModelScope.launch(guard) {
+            _userMessage.value = try { pcLink.sendLink(link.trim()) } catch (e: com.example.animetracker.data.pclink.PcLinkException) {
+                if (e.message == "not found") "Update Video Capture on the PC first." else e.message
+            } catch (e: java.io.IOException) { "The PC didn't answer." }
+        }
+    }
+
+    fun handleMagnet(uri: Uri?): Boolean {
+        if (uri?.scheme != "magnet") return false
+        sendLinkToPc(uri.toString())
+        return true
+    }
+
     fun pairPcFromText(text: String?) {
         val cfg = PcLinkConfig.parse(text)
         if (cfg == null) {

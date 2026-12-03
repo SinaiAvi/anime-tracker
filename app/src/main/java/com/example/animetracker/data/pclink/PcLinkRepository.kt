@@ -134,6 +134,8 @@ class PcLinkRepository(
     /** The PC's AniList sign-in (a TV has no browser to sign in): the token, or null. */
     suspend fun anilistToken(): String? = withPc { b, t -> api.anilistToken(b, t) }
 
+    suspend fun sendLink(link: String): String = withPc { b, t -> api.sendLink(b, t, link) }
+
     suspend fun cleanList(): PcCleanList = withPc { b, t -> api.cleanList(b, t) }
 
     suspend fun clean(ids: List<String>, onlyCopies: Boolean, forever: Boolean): PcCleanResult =

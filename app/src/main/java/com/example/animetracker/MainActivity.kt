@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             viewModel.handleAuthRedirect(intent?.data)
             viewModel.handlePcLinkUri(intent?.data)   // the PC's QR code, opened with the phone camera
+            viewModel.handleMagnet(intent?.data)
         }
 
         // "Downloaded on your PC" / "New episode" notifications need permission (Android 13+); asked once
@@ -179,6 +180,7 @@ class MainActivity : ComponentActivity() {
         // Returning from the AniList sign-in page while the app is running
         if (viewModel.handleAuthRedirect(intent.data)) return
         if (viewModel.handlePcLinkUri(intent.data)) return
+        if (viewModel.handleMagnet(intent.data)) return
         setIntent(intent)
         newIntents.value = intent   // animetracker://anime/<id> from a notification
     }

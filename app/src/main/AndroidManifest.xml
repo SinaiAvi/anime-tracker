@@ -69,6 +69,15 @@
                     android:scheme="animetracker"
                     android:host="pc-link" />
             </intent-filter>
+            <!-- A magnet link tapped in the browser: sent to the PC -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="magnet" />
+            </intent-filter>
         </activity>
         <!-- 08:00 / 20:00 new-episode check (alarm), and after a reboot -->
         <receiver

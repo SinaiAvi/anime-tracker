@@ -86,6 +86,7 @@ fun SettingsScreen(viewModel: AnimeViewModel, modifier: Modifier = Modifier, onC
             Muted("Delete episodes and movies you watched from the PC, also when you're away from home.")
             OutlinedButton(onClick = onClean, modifier = Modifier.testTag("open_clean")) { Text("Clean space…") }
         }
+        if (pc.linked) SendLinkCard(viewModel)
         if (pc.linked) OfflineCard(viewModel)
         TailscaleCard()
         NotificationsCard(viewModel)
@@ -254,6 +255,18 @@ private fun PcDownloadsCard(pc: PcLinkState) {
             Text("Recent", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             st.history.take(6).forEach { h -> Muted((if (h.ok) "✓ " else "✗ ") + "${h.label}: ${h.text}") }
         }
+    }
+}
+
+@Composable
+private fun SendLinkCard(viewModel: AnimeViewModel) {
+    var link by rememberSaveable { mutableStateOf("") }
+    SectionCard(Icons.Default.Computer, "Download a torrent on the PC") {
+        Muted("Films that are free to share (Internet Archive, Blender). The PC checks the link and downloads it.")
+        val tvf = rememberTvField()
+        OutlinedTextField(link, { link = it }, label = { Text("Magnet or page link") }, singleLine = true,
+            modifier = Modifier.then(tvf.modifier).fillMaxWidth(), readOnly = tvf.readOnly)
+        OutlinedButton(onClick = { viewModel.sendLinkToPc(link); link = "" }, enabled = link.isNotBlank()) { Text("Send to the PC") }
     }
 }
 
