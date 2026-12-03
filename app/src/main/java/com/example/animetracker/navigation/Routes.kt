@@ -6,6 +6,7 @@ object Routes {
     const val DETAILS = "details/{aniListId}"
     const val HISTORY = "history"
     const val SETTINGS = "settings"
+    const val CLEAN = "clean"
     /** Notifications open a show: animetracker://anime/<id> */
     const val DETAILS_DEEP_LINK = "animetracker://anime/{aniListId}"
 

@@ -75,6 +75,10 @@ interface PcApi {
                             final: Boolean, who: String = "", at: Long = 0L) {}
     /** The household's names (the PC's Netflix profiles, same-name ones as one) for the TV's "Who's watching?". */
     suspend fun profiles(base: String, token: String): List<String> = emptyList()
+    /** Videos on the PC that can be deleted / delete those (by id). */
+    suspend fun cleanList(base: String, token: String): PcCleanList = PcCleanList(emptyList(), emptyList())
+    suspend fun clean(base: String, token: String, ids: List<String>, onlyCopies: Boolean, forever: Boolean): PcCleanResult =
+        throw PcLinkException("not supported")
     suspend fun link(base: String, token: String, aniListId: Int, episode: Int): PcEpisodeLink =
         PcEpisodeLink("", false, "")
     suspend fun intro(base: String, token: String, aniListId: Int, episode: Int, lengthSec: Double): List<PcSegment> =
@@ -95,11 +99,15 @@ class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    private suspend fun call(base: String, token: String, path: String, body: JSONObject? = null): JSONObject =
+    /** Deleting many big files can take the PC a while. */
+    private val patient = http.newBuilder().readTimeout(5, TimeUnit.MINUTES).build()
+
+    private suspend fun call(base: String, token: String, path: String, body: JSONObject? = null,
+                             client: OkHttpClient = http): JSONObject =
         withContext(Dispatchers.IO) {
             val builder = Request.Builder().url(base + path).header("Authorization", "Bearer $token")
             if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
-            http.newCall(builder.build()).execute().use { r ->
+            client.newCall(builder.build()).execute().use { r ->
                 val text = r.body?.string().orEmpty()
                 val json = try { JSONObject(text) } catch (e: Exception) { JSONObject() }
                 when {
@@ -185,6 +193,13 @@ class HttpPcApi(client: OkHttpClient = OkHttpClient()) : PcApi {
         if (at > 0) body.put("at", at)
         call(base, token, "/api/position", body)
     }
+
+    override suspend fun cleanList(base: String, token: String) = PcClean.parseList(call(base, token, "/api/clean"))
+
+    override suspend fun clean(base: String, token: String, ids: List<String>, onlyCopies: Boolean,
+                               forever: Boolean): PcCleanResult =
+        PcClean.parseResult(call(base, token, "/api/clean", JSONObject().put("ids", JSONArray(ids))
+            .put("what", if (onlyCopies) "copies" else "all").put("forever", forever), patient))
 
     override suspend fun profiles(base: String, token: String): List<String> {
         val a = call(base, token, "/api/profiles").optJSONArray("names") ?: return emptyList()

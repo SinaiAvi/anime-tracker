@@ -110,6 +110,38 @@ class AnimeViewModel(application: Application) : AndroidViewModel(application) {
 
     val pcState: StateFlow<PcLinkState> = pcLink.state
 
+    // ---- Clean space on the PC
+    private val _cleanList = MutableStateFlow<com.example.animetracker.data.pclink.PcCleanList?>(null)
+    val cleanList: StateFlow<com.example.animetracker.data.pclink.PcCleanList?> = _cleanList
+    private val _cleanBusy = MutableStateFlow(false)
+    val cleanBusy: StateFlow<Boolean> = _cleanBusy
+    private val _cleanNote = MutableStateFlow<String?>(null)
+    val cleanNote: StateFlow<String?> = _cleanNote
+
+    fun loadClean() = cleanJob {
+        _cleanNote.value = null
+        _cleanList.value = pcLink.cleanList()
+    }
+
+    fun cleanPc(ids: List<String>, onlyCopies: Boolean, forever: Boolean) = cleanJob {
+        val r = pcLink.clean(ids, onlyCopies, forever)
+        _cleanNote.value = "Deleted ${r.deleted} · ${com.example.animetracker.data.pclink.PcClean.gb(r.freed)}" +
+            (if (r.failed.isEmpty()) "" else "\nNot deleted: " + r.failed.take(3).joinToString("; "))
+        _cleanList.value = pcLink.cleanList()
+        pcLink.refresh()
+    }
+
+    private fun cleanJob(work: suspend () -> Unit) {
+        if (_cleanBusy.value) return
+        _cleanBusy.value = true
+        viewModelScope.launch {
+            try { work() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                _cleanNote.value = if (e.message == "not found") "Update Video Capture on the PC first."
+                    else e.message ?: "The PC didn't answer."
+            } finally { _cleanBusy.value = false }
+        }
+    }
+
     val notifyDownloads: StateFlow<Boolean> = pcLinkStore.notifyDownloads
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val notifyEpisodes: StateFlow<Boolean> = pcLinkStore.notifyEpisodes

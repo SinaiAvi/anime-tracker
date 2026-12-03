@@ -9,6 +9,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
 import com.example.animetracker.ui.screens.AnimeDetailsScreen
+import com.example.animetracker.ui.screens.CleanScreen
 import com.example.animetracker.ui.screens.HistoryScreen
 import com.example.animetracker.ui.screens.HomeScreen
 import com.example.animetracker.ui.screens.MyListScreen
@@ -46,7 +47,11 @@ fun AppNavGraph(
         }
 
         composable(Routes.SETTINGS) {
-            SettingsScreen(viewModel = viewModel)
+            SettingsScreen(viewModel = viewModel, onClean = { navController.navigate(Routes.CLEAN) })
+        }
+
+        composable(Routes.CLEAN) {
+            CleanScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
         }
 
         composable(Routes.HISTORY) {

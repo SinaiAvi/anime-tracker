@@ -502,4 +502,24 @@ class PcLinkTest {
         assertEquals(at(25, 8, 0) * 1000, BackgroundChecks.nextSlot(at(24, 20, 0) * 1000, tz))
         assertEquals(at(24, 8, 0) * 1000, BackgroundChecks.nextSlot(at(24, 7, 59) * 1000, tz))
     }
+
+    @Test
+    fun cleanSpace_selectsOnlyWhatItSays() {
+        val day = 86_400L
+        val list = com.example.animetracker.data.pclink.PcClean.parseList(JSONObject("""{"drives":[{"drive":"C:","free":5,"size":9}],
+            "items":[{"id":"a","show":"S","label":"S01E01","watched":true,"at":0,"size":10,"copies":40},
+                     {"id":"b","show":"S","label":"S01E02","watched":true,"at":${90 * day},"size":10},
+                     {"id":"c","show":"S","label":"S01E03","watched":false,"at":0,"size":10},
+                     {"id":"d","show":"S","label":"S01E04","watched":true,"at":0,"size":10,"busy":true},
+                     {"id":"e","show":"Movies","label":"Thor","watched":true,"at":0,"size":7,"orphan":true}]}"""))
+        val pick = com.example.animetracker.data.pclink.PcClean
+        assertEquals(setOf("a", "b", "e"), pick.watched(list.items, 100 * day))          // never unwatched, never in use
+        assertEquals(setOf("a", "e"), pick.watched(list.items, 100 * day, days = 30))
+        assertEquals(setOf("a", "e"), pick.watched(list.items, 100 * day, keep = 1))     // the last watched one stays
+        assertEquals(listOf(50L, 40L), listOf(list.items[0].frees(false), list.items[0].frees(true)))
+        assertEquals(listOf(7L, 0L), listOf(list.items[4].frees(true), list.items[1].frees(true)))
+        assertEquals("C:", list.drives[0].name)
+        val r = pick.parseResult(JSONObject("""{"deleted":2,"freed":100,"failed":[{"label":"X","why":"in use"}]}"""))
+        assertEquals(listOf("X: in use"), r.failed)
+    }
 }

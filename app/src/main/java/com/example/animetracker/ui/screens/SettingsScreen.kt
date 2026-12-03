@@ -66,7 +66,7 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 @Composable
-fun SettingsScreen(viewModel: AnimeViewModel, modifier: Modifier = Modifier) {
+fun SettingsScreen(viewModel: AnimeViewModel, modifier: Modifier = Modifier, onClean: () -> Unit = {}) {
     val pc by viewModel.pcState.collectAsState()
     val busy by viewModel.pcBusy.collectAsState()
     LaunchedEffect(pc.linked) { if (pc.linked) viewModel.refreshPc() }
@@ -82,6 +82,10 @@ fun SettingsScreen(viewModel: AnimeViewModel, modifier: Modifier = Modifier) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         PcLinkCard(pc, busy, viewModel)
         if (pc.linked) PcDownloadsCard(pc)
+        if (pc.linked) SectionCard(Icons.Default.Computer, "Space on the PC") {
+            Muted("Delete episodes and movies you watched from the PC, also when you're away from home.")
+            OutlinedButton(onClick = onClean, modifier = Modifier.testTag("open_clean")) { Text("Clean space…") }
+        }
         if (pc.linked) OfflineCard(viewModel)
         TailscaleCard()
         NotificationsCard(viewModel)
